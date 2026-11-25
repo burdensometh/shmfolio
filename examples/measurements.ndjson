@@ -1,0 +1,3 @@
+{"channel":"temperature","samples":[{"time_ns":1000000,"reading":19.75,"sensor":1},{"time_ns":1100000,"reading":20,"sensor":1}]}
+{"channel":"vibration","samples":[{"time_ns":1100000,"reading":2.125,"sensor":2},{"time_ns":1005000,"reading":3.25,"sensor":2,"flags":4}]}
+{"channel":"temperature","samples":[{"time_ns":1300000,"reading":20.25,"sensor":1}]}
