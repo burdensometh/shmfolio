@@ -40,6 +40,16 @@ For deliberate step-by-step interaction, `call -op open -subscriber instrument -
 
 The cursor moves when the pages are borrowed. Acknowledgment is a separate cumulative position. `open -session TICKET -subscriber instrument` resumes the live ticket. Borrowing can advance over overwritten or pruned pages and reports how many were absent. Use `follow -next 1` for live polling. A zero start position follows from the current head.
 
+### Durable subscription progress
+
+The acknowledged frontier belongs to the subscriber name and outlives any one session. When a reader disconnects long enough for its ticket to expire (or it closes the ticket), opening a new session for the same subscriber resumes just after the last acknowledged page:
+
+- confirmed pages are not sent again;
+- unconfirmed pages still retained by the ring are redelivered in sequence order;
+- unconfirmed pages that ring wrap, `prune`, or rotation removed are skipped and counted in `missing`, and stay queryable as ranges.
+
+`call -op gaps -subscriber instrument` reports the unconfirmed window `[max(start, acked+1), head]` and the inclusive sequence ranges within it that the ring no longer holds. The same `gaps` snapshot is attached to every position response, and `status` lists every subscription with its `start`, `acked`, `delivered`, missing total and whether a session is currently active. The query needs only the subscriber name, so it works after the session has expired. A subscriber may hold only one active session at a time; resume the existing ticket or close it before reopening. Different subscribers keep independent frontiers, so one reader's acknowledgment never moves another reader's resume point.
+
 ## Lifecycle and limits
 
 - `call -op rotate -slots 12 -slot-bytes 8192` changes the active geometry after outstanding loans drain. A successful rotation retires the prior layout and preserves the next sequence in the current writer.

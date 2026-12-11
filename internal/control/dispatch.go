@@ -51,6 +51,8 @@ func dispatch(store *producer.Store, request Request) Response {
 		response.Position, err = reply(store.Ack(request.Session, request.Through))
 	case Close:
 		err = store.CloseSession(request.Session)
+	case Gaps:
+		response.GapReport, err = reply(store.Gaps(request.Subscriber))
 	}
 	if err != nil {
 		response.Error = producer.AsProblem(err)

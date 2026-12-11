@@ -13,12 +13,13 @@ import (
 type Code string
 
 const (
-	Invalid   Code = "invalid"
-	Pinned    Code = "pinned"
-	NoSession Code = "session_missing"
-	NoLoan    Code = "loan_missing"
-	Limit     Code = "limit"
-	IO        Code = "io"
+	Invalid       Code = "invalid"
+	Pinned        Code = "pinned"
+	NoSession     Code = "session_missing"
+	NoLoan        Code = "loan_missing"
+	ActiveSession Code = "session_active"
+	Limit         Code = "limit"
+	IO            Code = "io"
 )
 
 type Problem struct {
@@ -70,15 +71,31 @@ type Generation struct {
 }
 
 type Position struct {
-	Session    string `json:"session,omitempty"`
-	Subscriber string `json:"subscriber"`
-	Next       uint64 `json:"next"`
-	Delivered  uint64 `json:"delivered"`
-	Acked      uint64 `json:"acked"`
-	Loans      int    `json:"loans"`
-	ExpiresNS  int64  `json:"expires_ns"`
-	OpenedNS   int64  `json:"opened_ns"`
-	Missing    uint64 `json:"missing"`
+	Session    string          `json:"session,omitempty"`
+	Subscriber string          `json:"subscriber"`
+	Start      uint64          `json:"start"`
+	Next       uint64          `json:"next"`
+	Delivered  uint64          `json:"delivered"`
+	Acked      uint64          `json:"acked"`
+	Loans      int             `json:"loans"`
+	ExpiresNS  int64           `json:"expires_ns"`
+	OpenedNS   int64           `json:"opened_ns"`
+	Missing    uint64          `json:"missing"`
+	Gaps       []SequenceRange `json:"gaps"`
+}
+
+// SequenceRange is an inclusive published sequence interval.
+type SequenceRange struct {
+	From    uint64 `json:"from"`
+	Through uint64 `json:"through"`
+}
+
+// GapReport describes the pages a subscription cannot recover from the ring.
+type GapReport struct {
+	Subscriber string          `json:"subscriber"`
+	Head       uint64          `json:"head"`
+	Acked      uint64          `json:"acked"`
+	Ranges     []SequenceRange `json:"ranges"`
 }
 
 type Loan struct {
@@ -99,19 +116,33 @@ type SessionView struct {
 	LastSeenNS  int64  `json:"last_seen_ns"`
 }
 
+// SubscriptionView is the durable progress of one named subscriber, whether
+// or not it currently has an active session.
+type SubscriptionView struct {
+	Name         string          `json:"name"`
+	Start        uint64          `json:"start"`
+	Acked        uint64          `json:"acked"`
+	Delivered    uint64          `json:"delivered"`
+	OpenedNS     int64           `json:"opened_ns"`
+	Active       bool            `json:"active"`
+	MissingTotal uint64          `json:"missing_total"`
+	Gaps         []SequenceRange `json:"gaps"`
+}
+
 type Status struct {
-	Instance       string            `json:"instance"`
-	StartedNS      int64             `json:"started_ns"`
-	NowNS          int64             `json:"now_ns"`
-	Generation     Generation        `json:"generation"`
-	Pool           pagepool.Summary  `json:"pool"`
-	NextSequence   uint64            `json:"next_sequence"`
-	Sessions       []SessionView     `json:"sessions"`
-	Counters       observe.Counters  `json:"counters"`
-	PublishLatency observe.Latency   `json:"publish_latency"`
-	BorrowLatency  observe.Latency   `json:"borrow_latency"`
-	Channels       []observe.Channel `json:"channels"`
-	Limits         Limits            `json:"limits"`
+	Instance       string             `json:"instance"`
+	StartedNS      int64              `json:"started_ns"`
+	NowNS          int64              `json:"now_ns"`
+	Generation     Generation         `json:"generation"`
+	Pool           pagepool.Summary   `json:"pool"`
+	NextSequence   uint64             `json:"next_sequence"`
+	Sessions       []SessionView      `json:"sessions"`
+	Subscriptions  []SubscriptionView `json:"subscriptions"`
+	Counters       observe.Counters   `json:"counters"`
+	PublishLatency observe.Latency    `json:"publish_latency"`
+	BorrowLatency  observe.Latency    `json:"borrow_latency"`
+	Channels       []observe.Channel  `json:"channels"`
+	Limits         Limits             `json:"limits"`
 }
 
 type Limits struct {

@@ -32,6 +32,7 @@ const (
 	Return      = "return"
 	Ack         = "ack"
 	Close       = "close"
+	Gaps        = "gaps"
 )
 
 const FrameLimit = 32 << 20
@@ -68,6 +69,7 @@ type Response struct {
 	Sync        *producer.SyncResult  `json:"sync,omitempty"`
 	Position    *producer.Position    `json:"position,omitempty"`
 	Loan        *producer.Loan        `json:"loan,omitempty"`
+	GapReport   *producer.GapReport   `json:"gap_report,omitempty"`
 }
 
 func Decode(data []byte, destination any) error {
@@ -98,9 +100,9 @@ func (request Request) Validate() error {
 		if len(request.Batches) == 0 {
 			return fmt.Errorf("publish_many needs measurement batches")
 		}
-	case Open:
+	case Open, Gaps:
 		if request.Subscriber == "" {
-			return fmt.Errorf("open needs a subscriber")
+			return fmt.Errorf("%s needs a subscriber", request.Op)
 		}
 	case Return:
 		if request.Session == "" || request.Token == "" {

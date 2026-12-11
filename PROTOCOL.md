@@ -20,7 +20,27 @@ Requests and responses are UTF-8 JSON objects separated by a newline. One connec
 | borrow | session, count | Loan ticket, descriptors and reader position |
 | return | session, token | Updated position |
 | ack | session, through | Updated acknowledged frontier |
-| close | session | Retire registry entry and release its outstanding loans |
+| gaps | subscriber | Unconfirmed sequences no longer held by the ring |
+| close | session | Retire the ticket and release its outstanding loans |
+
+A subscriber name identifies a durable subscription; a session ticket is a
+temporary mount on that subscription. The acknowledged frontier belongs to
+the subscription, not the ticket. Opening without a ticket after the previous
+ticket was closed or expired resumes at `acked + 1`, so confirmed pages are
+never redelivered while pages that were only borrowed are sent again as long
+as the ring still retains them. An explicit `next` may only move forward of
+the acknowledged frontier. One subscriber has at most one active session:
+resume the live ticket or close it before opening another. Each subscription
+tracks its own frontier independently.
+
+Borrow advances the session's read cursor over whatever the ring currently
+retains. Sequences between the cursor and the first retained page (overwritten
+by ring wrap, removed by prune, or lost in a rotation) are counted as
+`missing`, skipped in order, and also exposed by `gaps` as inclusive
+`from`/`through` ranges over the subscription's unconfirmed window
+`[max(start, acked+1), head]`. `gaps` works from the subscriber name alone, so
+it remains answerable after the reading session has expired. Position objects
+carry the same `gaps` snapshot and the subscription's original `start`.
 
 A `batch` has a channel and a nonempty array of samples. A sample contains an integer nanosecond timestamp, finite numeric reading, unsigned sensor ID and optional flags. Timestamps within a page can be out of order.
 

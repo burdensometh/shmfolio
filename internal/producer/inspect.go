@@ -19,7 +19,9 @@ func (s *Store) Status() (Status, error) {
 	out := Status{
 		Instance: s.instance, StartedNS: s.started.UnixNano(), NowNS: now.UnixNano(),
 		Generation: s.generation, Pool: s.directory.Summary(), NextSequence: s.next,
-		Sessions: make([]SessionView, 0, len(s.sessions)), Counters: s.counters,
+		Sessions:       make([]SessionView, 0, len(s.sessions)),
+		Subscriptions:  make([]SubscriptionView, 0, len(s.subscriptions)),
+		Counters:       s.counters,
 		PublishLatency: s.publishLatency.Snapshot(), BorrowLatency: s.borrowLatency.Snapshot(),
 		Channels: s.channels.Snapshot(), Limits: Limits{
 			LeaseTTLNS: int64(s.cfg.LeaseTTL), SessionTTLNS: int64(s.cfg.SessionTTL),
@@ -29,11 +31,17 @@ func (s *Store) Status() (Status, error) {
 	for _, session := range s.sessions {
 		out.Sessions = append(out.Sessions, s.sessionView(session))
 	}
+	for _, sub := range s.subscriptions {
+		out.Subscriptions = append(out.Subscriptions, s.subscriptionView(sub))
+	}
 	slices.SortFunc(out.Sessions, func(a, b SessionView) int {
 		if n := cmp.Compare(a.Subscriber, b.Subscriber); n != 0 {
 			return n
 		}
 		return cmp.Compare(a.OpenedNS, b.OpenedNS)
+	})
+	slices.SortFunc(out.Subscriptions, func(a, b SubscriptionView) int {
+		return cmp.Compare(a.Name, b.Name)
 	})
 	return out, nil
 }

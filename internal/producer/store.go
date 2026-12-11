@@ -18,15 +18,28 @@ const MaxBorrowPages = 64
 const MaxPublishPages = 128
 
 type session struct {
-	token     string
-	name      string
-	opened    time.Time
-	touched   time.Time
-	next      uint64
-	delivered uint64
-	acked     uint64
-	missing   uint64
-	loans     map[string]loanState
+	token   string
+	name    string
+	opened  time.Time
+	touched time.Time
+	next    uint64
+	missing uint64
+	loans   map[string]loanState
+}
+
+// subscription holds the durable delivery progress for one named subscriber.
+// A session is a temporary ticket mounted on a subscription; when the session
+// expires or is closed, the subscription keeps the acknowledged frontier so a
+// later session resumes after the last confirmed page instead of skipping
+// pages that were only delivered.
+type subscription struct {
+	name         string
+	opened       time.Time
+	start        uint64
+	acked        uint64
+	delivered    uint64
+	missingTotal uint64
+	active       string
 }
 
 type loanState struct {
@@ -44,6 +57,7 @@ type Store struct {
 	next           uint64
 	instance       string
 	started        time.Time
+	subscriptions  map[string]*subscription
 	sessions       map[string]*session
 	events         observe.Journal
 	channels       observe.Channels
@@ -87,7 +101,8 @@ func New(cfg Config) (*Store, error) {
 	s := &Store{
 		cfg: cfg, root: root, mapping: mapping, generation: generation,
 		directory: pagepool.New(cfg.Layout.Slots), next: 1,
-		instance: instance, started: cfg.Now(), sessions: make(map[string]*session),
+		instance: instance, started: cfg.Now(),
+		subscriptions: make(map[string]*subscription), sessions: make(map[string]*session),
 		events: observe.NewJournal(cfg.EventCapacity), channels: observe.NewChannels(),
 	}
 	s.events.Log(s.started, observe.Event{Kind: "start", Generation: id})
@@ -125,6 +140,7 @@ func (s *Store) Close() error {
 		s.clearSession(session, s.cfg.Now())
 	}
 	clear(s.sessions)
+	clear(s.subscriptions)
 	return errors.Join(s.mapping.Close(), s.root.Close())
 }
 
