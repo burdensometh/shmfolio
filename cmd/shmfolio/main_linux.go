@@ -59,6 +59,10 @@ func (a application) run(ctx context.Context, args []string) error {
 		return a.page(args[1:])
 	case "inspect":
 		return a.inspect(ctx, args[1:])
+	case "snapshot":
+		return a.snapshotCmd(ctx, args[1:])
+	case "view":
+		return a.snapshotCmd(ctx, args[1:])
 	case "audit":
 		return a.audit(ctx, args[1:])
 	case "memory":
@@ -85,6 +89,8 @@ capture    Borrow, read mmap pages, and give them back
 follow     Follow live measurements from a subscriber position
 page       Read bytes for one existing leased page descriptor
 inspect    Read a physical slot range without creating a subscriber
+snapshot   Pin a read-only ring view and verify slots in segments
+view       Alias for snapshot
 report     Track writer and reader progress across observation intervals
 audit      Reconcile descriptors against read-only mapped data
 memory     Compare backing file residency with the observer mapping
@@ -142,6 +148,8 @@ func (a application) serve(ctx context.Context, args []string) error {
 	maxSessions := flags.Int("subscribers", 64, "maximum active subscribers")
 	maxLoans := flags.Int("loans", 8, "maximum loans per subscriber")
 	eventCapacity := flags.Int("events", 256, "retained event records")
+	snapshotTTL := flags.Duration("snapshot-ttl", 2*time.Minute, "idle lifetime of a pinned inspection view")
+	maxSnapshots := flags.Int("snapshots", 16, "maximum concurrent inspection snapshots")
 	sweep := flags.Duration("sweep", 100*time.Millisecond, "lease reaping interval")
 	maxConnections := flags.Int("connections", 128, "maximum control connections")
 	idle := flags.Duration("idle", 15*time.Second, "control connection idle timeout")
@@ -158,6 +166,8 @@ func (a application) serve(ctx context.Context, args []string) error {
 	cfg.MaxSessions = *maxSessions
 	cfg.MaxLoans = *maxLoans
 	cfg.EventCapacity = *eventCapacity
+	cfg.SnapshotTTL = *snapshotTTL
+	cfg.MaxSnapshots = *maxSnapshots
 	store, err := producer.New(cfg)
 	if err != nil {
 		return err

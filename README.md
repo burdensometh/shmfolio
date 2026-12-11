@@ -32,6 +32,23 @@ The result of `capture` is the descriptor plus the decoded samples. Compare the 
 
 All these commands accept `-socket` for an explicit control path.
 
+## Pin one inspection view
+
+Reading physical slots in several separate `inspect` calls can mix pages from different times: the writer keeps turning the ring between reads. `snapshot` fixes a read-only view of the whole physical ring at open time and verifies the slots segment by segment against that frozen image:
+
+```sh
+# One process: open a view, walk every slot in segments of 3, print one report.
+./shmfolio snapshot -socket "$sock" -segment 3 -pretty -strict
+
+# Or drive the lifecycle by hand across separate terminals/processes.
+ticket=$(./shmfolio snapshot open -socket "$sock" -label field-check | python3 -c 'import json,sys; print(json.load(sys.stdin)["ticket"])')
+./shmfolio snapshot segment -socket "$sock" -session "$ticket" -from 0 -count 2
+./shmfolio snapshot segment -socket "$sock" -session "$ticket" -from 2 -count 2
+./shmfolio snapshot close   -socket "$sock" -session "$ticket"
+```
+
+Each segment reports every slot's state (`present`/`empty`/`invalid`), frozen sequence and full header metadata, plus the stored and recomputed Castagnoli checksums and `checksum_ok`. All segments of one ticket share the same captured generation and timestamp, so a writer that publishes (and replaces slots) between segment calls cannot mix times into the round. The snapshot is a private byte image, not a loan: it adds no directory pins, the writer keeps advancing with zero `blocked` writes, and no subscriber session or reader loan quota is consumed. Closing the ticket (or the snapshot idle TTL, default two minutes, refreshed by segment reads; cap `-snapshots`, default 16) releases the frozen image. `inspect -snapshot -segment 2` runs the same walk through the existing inspect command. `scripts/snapshot_walk.sh` exercises the whole scenario against a live churning writer.
+
 ## Borrow and return
 
 Run `capture -next 1 -count 1 -hold 4s -reread` to read and keep a page on loan. In a second terminal, run `call -op status` to find the pinned slot, then publish additional pages using `emit`. The first process can read the same immutable page again until its loan expires. More than one subscriber can hold the same page. Writers replace the oldest unpinned slot after finding no empty slot.
@@ -47,13 +64,13 @@ The cursor moves when the pages are borrowed. Acknowledgment is a separate cumul
 - `call -op sync` flushes the active file and reports the writer's synchronized frontier. A new writer opens a fresh generation. Prior backing files can be read by explicit path while present.
 - `emit -multi` uses the batch control operation, which reports the committed prefix on failure.
 - The writer has a single instance lock per root. Use short private paths because Linux Unix sockets have a bounded pathname. Permissions for files and sockets assume one Unix account owns the processes.
-- Page sizes are OS-page multiples. Limits on per-session loans, ring size, subscriber count, events and socket clients are reported or configurable. Loans and subscriber sessions have separate timeouts.
+- Page sizes are OS-page multiples. Limits on per-session loans, ring size, subscriber count, inspection snapshots, events and socket clients are reported or configurable. Loans, subscriber sessions and inspection snapshots have separate timeouts.
 
 See [the protocol](PROTOCOL.md) for request and page details. Run `go test ./...` for tests. The native walkthrough in `scripts/smoke.sh` can reuse a built binary.
 
 ## Offline capture and reconciliation
 
-`audit -samples` compares a logical inventory with real mapped pages, then obtains another inventory to identify concurrent changes. It can retry a changed view. It does not keep an inspection snapshot alive. `memory -touch 2` shows file-wide mincore residency alongside the observer's own RSS and PSS before and after touching the first two slots. Linux may count a shared file page as private while only one process has faulted it into its address space.
+`audit -samples` compares a logical inventory with real mapped pages, then obtains another inventory to identify concurrent changes. It can retry a changed view. For a single consistent round across several segmented reads, use `snapshot` above, which keeps a frozen inspection view alive until closed or its TTL expires. `memory -touch 2` shows file-wide mincore residency alongside the observer's own RSS and PSS before and after touching the first two slots. Linux may count a shared file page as private while only one process has faulted it into its address space.
 
 Use `archive record -socket PATH -output capture.sfa` to record the current retained window. Captures retain the original source instance, generation, sequence and per-page checksum. Repeat the command to pick up later pages from the same writer. The default sync mode writes each record before acknowledgment. Use `-recover-tail` after an interrupted append to discard an incomplete final frame. Complete records with failed checksums produce an error.
 

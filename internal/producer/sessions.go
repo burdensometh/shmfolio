@@ -141,6 +141,14 @@ func (s *Store) clearSession(entry *session, now time.Time) {
 }
 
 func (s *Store) reap(now time.Time) {
+	for ticket, view := range s.snapshots {
+		if !now.Before(view.expires) {
+			delete(s.snapshots, ticket)
+			s.counters.ExpiredSnapshots++
+			s.events.Log(now, observe.Event{Kind: "snapshot_expired", Generation: view.generation.ID,
+				Sequence: view.head, Pages: view.generation.Layout.Slots})
+		}
+	}
 	for token, entry := range s.sessions {
 		for id, loan := range entry.loans {
 			if !now.Before(loan.until) {

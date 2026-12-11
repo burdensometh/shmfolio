@@ -155,6 +155,11 @@ func (a application) page(args []string) error {
 }
 
 func (a application) inspect(ctx context.Context, args []string) error {
+	// `inspect snapshot ...` / `inspect view ...` routes to the fixed-view
+	// segmented command family.
+	if len(args) > 0 && (args[0] == "snapshot" || args[0] == "view") {
+		return a.snapshotCmd(ctx, args[1:])
+	}
 	flags := a.flags("inspect")
 	var e endpoint
 	e.add(flags)
@@ -162,8 +167,24 @@ func (a application) inspect(ctx context.Context, args []string) error {
 	layout := layoutFlags(flags, 16)
 	first := flags.Int("from", 0, "first physical slot")
 	count := flags.Int("count", 0, "number of slots, zero reads remaining slots")
+	snapshot := flags.Bool("snapshot", false, "inspect one fixed server-side snapshot view in segments")
+	viewAlias := flags.Bool("view", false, "alias for -snapshot")
+	segment := flags.Int("segment", 0, "segment width for -snapshot (default 16)")
 	if err := parse(flags, args); err != nil {
 		return err
+	}
+	if *snapshot || *viewAlias {
+		width := *segment
+		if width == 0 {
+			width = 16
+		}
+		report, err := reader.WalkSnapshot(ctx, e.client(), reader.WalkOptions{
+			From: *first, Count: *count, SegmentSize: width,
+		})
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(a.stdout).Encode(report)
 	}
 	if *path == "" {
 		response, err := e.client().Call(ctx, control.Request{Op: control.Status})

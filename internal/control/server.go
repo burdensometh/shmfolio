@@ -169,7 +169,7 @@ func (s *server) client(conn *net.UnixConn) {
 		}
 		request := Request{}
 		response := Response{Protocol: Protocol}
-		if err := Decode(in.Bytes(), &request); err != nil {
+		if err := DecodeRequest(in.Bytes(), &request); err != nil {
 			response.Error = &producer.Problem{Code: producer.Invalid, Message: err.Error()}
 		} else {
 			response = dispatch(s.store, request)

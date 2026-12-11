@@ -9,7 +9,7 @@ func dispatch(store *producer.Store, request Request) Response {
 		return response
 	}
 	var err error
-	switch request.Op {
+	switch CanonicalSnapshotOp(request.Op) {
 	case Ping:
 	case Status:
 		response.Status, err = reply(store.Status())
@@ -51,6 +51,29 @@ func dispatch(store *producer.Store, request Request) Response {
 		response.Position, err = reply(store.Ack(request.Session, request.Through))
 	case Close:
 		err = store.CloseSession(request.Session)
+	case snapActionOpen:
+		label := request.Label
+		if label == "" {
+			label = request.Subscriber
+		}
+		var info producer.SnapshotInfo
+		info, err = store.OpenSnapshotLabel(label)
+		if err == nil {
+			response.Snapshot = &info
+			response.SnapshotOpen = &info
+			response.View = &info
+			response.ViewOpen = &info
+		}
+	case snapActionSegment:
+		var segment producer.SnapshotSegment
+		segment, err = store.SnapshotSegment(request.SnapshotTicket(), request.SegmentFrom(), request.SegmentCount())
+		if err == nil {
+			response.SnapshotSegment = &segment
+			response.Segment = &segment
+			response.ViewSegment = &segment
+		}
+	case snapActionClose:
+		err = store.CloseSnapshot(request.SnapshotTicket())
 	}
 	if err != nil {
 		response.Error = producer.AsProblem(err)

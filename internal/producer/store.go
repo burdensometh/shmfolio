@@ -45,6 +45,7 @@ type Store struct {
 	instance       string
 	started        time.Time
 	sessions       map[string]*session
+	snapshots      map[string]*snapshotEntry
 	events         observe.Journal
 	channels       observe.Channels
 	counters       observe.Counters
@@ -57,9 +58,32 @@ func New(cfg Config) (*Store, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	// Accept the "view/inspection" configuration spellings as aliases.
+	if cfg.SnapshotTTL <= 0 {
+		switch {
+		case cfg.ViewTTL > 0:
+			cfg.SnapshotTTL = cfg.ViewTTL
+		case cfg.InspectionTTL > 0:
+			cfg.SnapshotTTL = cfg.InspectionTTL
+		default:
+			cfg.SnapshotTTL = 2 * time.Minute
+		}
+	}
+	if cfg.MaxSnapshots <= 0 {
+		switch {
+		case cfg.MaxViews > 0:
+			cfg.MaxSnapshots = cfg.MaxViews
+		case cfg.MaxInspections > 0:
+			cfg.MaxSnapshots = cfg.MaxInspections
+		default:
+			cfg.MaxSnapshots = 16
+		}
+	}
 	if cfg.Root == "" || cfg.LeaseTTL <= 0 || cfg.SessionTTL < cfg.LeaseTTL ||
 		cfg.SessionTTL > 24*time.Hour || cfg.MaxSessions < 1 || cfg.MaxSessions > 4096 ||
-		cfg.MaxLoans < 1 || cfg.MaxLoans > 256 || cfg.EventCapacity < 1 || cfg.EventCapacity > 65536 {
+		cfg.MaxLoans < 1 || cfg.MaxLoans > 256 || cfg.EventCapacity < 1 || cfg.EventCapacity > 65536 ||
+		cfg.SnapshotTTL <= 0 || cfg.SnapshotTTL > 24*time.Hour ||
+		cfg.MaxSnapshots < 1 || cfg.MaxSnapshots > 4096 {
 		return nil, fmt.Errorf("invalid producer configuration")
 	}
 	if err := cfg.Layout.Validate(os.Getpagesize()); err != nil {
@@ -88,7 +112,8 @@ func New(cfg Config) (*Store, error) {
 		cfg: cfg, root: root, mapping: mapping, generation: generation,
 		directory: pagepool.New(cfg.Layout.Slots), next: 1,
 		instance: instance, started: cfg.Now(), sessions: make(map[string]*session),
-		events: observe.NewJournal(cfg.EventCapacity), channels: observe.NewChannels(),
+		snapshots: make(map[string]*snapshotEntry),
+		events:    observe.NewJournal(cfg.EventCapacity), channels: observe.NewChannels(),
 	}
 	s.events.Log(s.started, observe.Event{Kind: "start", Generation: id})
 	return s, nil
@@ -125,6 +150,7 @@ func (s *Store) Close() error {
 		s.clearSession(session, s.cfg.Now())
 	}
 	clear(s.sessions)
+	clear(s.snapshots)
 	return errors.Join(s.mapping.Close(), s.root.Close())
 }
 
