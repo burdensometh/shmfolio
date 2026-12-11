@@ -172,7 +172,15 @@ func (s *server) client(conn *net.UnixConn) {
 		if err := Decode(in.Bytes(), &request); err != nil {
 			response.Error = &producer.Problem{Code: producer.Invalid, Message: err.Error()}
 		} else {
-			response = dispatch(s.store, request)
+			// A queued publish can outlive the client's patience. Tie the
+			// request context to the live connection so a disconnect or a
+			// process exit removes the waiter from the FIFO queue instead of
+			// leaving it to block later writers.
+			ctx, cancel := context.WithCancel(context.Background())
+			stopWatch := watchPeerClose(ctx, cancel, conn)
+			response = dispatch(ctx, s.store, request)
+			cancel()
+			stopWatch()
 		}
 		_ = conn.SetWriteDeadline(time.Now().Add(s.cfg.IdleTimeout))
 		if err := out.Encode(response); err != nil {

@@ -1,15 +1,21 @@
 package producer
 
 import (
+	"context"
 	"errors"
 	"os"
+	"time"
 
 	"shmfolio/internal/observe"
 	"shmfolio/internal/pagepool"
 	"shmfolio/internal/region"
 )
 
-func (s *Store) Publish(batch region.Batch) (region.Descriptor, error) {
+// publishOnce runs one non-blocking publication attempt. When every candidate
+// slot is pinned it accounts the blocked attempt and returns Problem{Pinned}
+// instead of waiting; fair queueing lives in PublishContext (and the variadic
+// Publish entry point routes a single batch argument here).
+func (s *Store) publishOnce(batch region.Batch) (region.Descriptor, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now, err := s.locked()
@@ -32,6 +38,15 @@ func (s *Store) Publish(batch region.Batch) (region.Descriptor, error) {
 	if err != nil {
 		return region.Descriptor{}, err
 	}
+	return s.commitPublishLocked(slot, batch, now)
+}
+
+// commitPublishLocked writes the batch into the chosen slot, installs the
+// descriptor in the directory and updates sequence/counters/events. The
+// caller must hold s.mu and must have validated the batch and sequence head.
+// Slot selection (including the pin check) is performed by the caller or the
+// queue pump; Install rejects a slot that still carries pins.
+func (s *Store) commitPublishLocked(slot int, batch region.Batch, now time.Time) (region.Descriptor, error) {
 	page, err := s.mapping.Publish(slot, s.generation.ID, s.next, now.UnixNano(), batch)
 	if err != nil {
 		return region.Descriptor{}, err
@@ -63,7 +78,26 @@ func (s *Store) PublishMany(batches []region.Batch) (Publication, error) {
 	}
 	out := Publication{Pages: make([]region.Descriptor, 0, len(batches))}
 	for _, batch := range batches {
-		page, err := s.Publish(batch)
+		page, err := s.publishOnce(batch)
+		if err != nil {
+			out.Failure = AsProblem(err)
+			break
+		}
+		out.Pages = append(out.Pages, page)
+	}
+	return out, nil
+}
+
+// PublishManyContext is the queue-aware variant: each batch joins the FIFO
+// writer queue in request order. It keeps the committed-prefix contract: the
+// first failure (including context cancellation) stops the prefix.
+func (s *Store) PublishManyContext(ctx context.Context, batches []region.Batch) (Publication, error) {
+	if len(batches) == 0 || len(batches) > MaxPublishPages {
+		return Publication{}, problem(Invalid, "batch accepts 1..%d pages", MaxPublishPages)
+	}
+	out := Publication{Pages: make([]region.Descriptor, 0, len(batches))}
+	for _, batch := range batches {
+		page, err := s.PublishContext(ctx, batch)
 		if err != nil {
 			out.Failure = AsProblem(err)
 			break
@@ -126,6 +160,9 @@ func (s *Store) Prune(before uint64) (Pruned, error) {
 	}
 	s.counters.Pruned += uint64(len(removed))
 	s.events.Log(now, observe.Event{Kind: "prune", Generation: s.generation.ID, Sequence: before, Pages: len(removed)})
+	// Pruning empties unpinned slots; admit queued writers in FIFO order into
+	// the newly empty positions.
+	s.pumpWritersLocked(now)
 	return Pruned{Before: before, Removed: removed}, nil
 }
 

@@ -242,6 +242,10 @@ func (s *Store) returnLoan(entry *session, token string, loan loanState, now tim
 	s.counters.Returns++
 	s.events.Log(now, observe.Event{Kind: kind, Generation: s.generation.ID, Subscriber: entry.name,
 		Sequence: loan.pages[0].Sequence, Pages: len(loan.pages)})
+	// Pin releases are the only normal event that makes a slot writable.
+	// Hand the freed capacity to the head of the FIFO writer queue before
+	// this lock is released, so a new racing publisher cannot jump the queue.
+	s.pumpWritersLocked(now)
 }
 
 func (s *Store) sessionView(entry *session) SessionView {

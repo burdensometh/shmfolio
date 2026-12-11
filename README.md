@@ -40,6 +40,12 @@ For deliberate step-by-step interaction, `call -op open -subscriber instrument -
 
 The cursor moves when the pages are borrowed. Acknowledgment is a separate cumulative position. `open -session TICKET -subscriber instrument` resumes the live ticket. Borrowing can advance over overwritten or pruned pages and reports how many were absent. Use `follow -next 1` for live polling. A zero start position follows from the current head.
 
+## Fair writer queue
+
+When slow readers hold every ring slot on loan, additional `publish` calls wait in a server-side FIFO queue instead of racing for a returned slot or failing with `pinned`. As readers return loans, loan leases expire, or `prune` empties slots, queued writers are admitted in the order their requests arrived, and publication sequences follow that order. A writer whose request is canceled (the CLI timeout/context expires, the process is killed, or its socket connection closes) is removed from the queue and cannot block the writers behind it; queue allocation only recycles slots with no pins, so a page a reader still holds is never overwritten to free space. While writers are queued, `borrow`, `return`, `ack`, `status`, `inventory`, `events`, `check` and the other operations keep working.
+
+`call -op status` includes a `publish_queue` object (`depth`, `enqueued`, `admitted`, `canceled`). `call -op events -kind writer_queued` and `-kind writer_canceled` show queue movement. The CLI per-request `-timeout` defaults to 30s so a bounded queue wait is not cut short; pass a larger `-timeout` when readers deliberately hold pages for close to the lease window. Programmatic Store callers that want the historical one-shot behavior use the one-argument `Publish(batch)`, which returns `pinned` immediately when the ring is full; `PublishContext(ctx, batch)` (and the `Publish(ctx, batch)` / `Publish(batch, ctx)` calling forms) enter the fair queue.
+
 ## Lifecycle and limits
 
 - `call -op rotate -slots 12 -slot-bytes 8192` changes the active geometry after outstanding loans drain. A successful rotation retires the prior layout and preserves the next sequence in the current writer.

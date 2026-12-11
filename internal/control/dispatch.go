@@ -1,8 +1,12 @@
 package control
 
-import "shmfolio/internal/producer"
+import (
+	"context"
 
-func dispatch(store *producer.Store, request Request) Response {
+	"shmfolio/internal/producer"
+)
+
+func dispatch(ctx context.Context, store *producer.Store, request Request) Response {
 	response := Response{Protocol: Protocol, Op: request.Op}
 	if err := request.Validate(); err != nil {
 		response.Error = &producer.Problem{Code: producer.Invalid, Message: err.Error()}
@@ -26,9 +30,9 @@ func dispatch(store *producer.Store, request Request) Response {
 	case Check:
 		response.Check, err = reply(store.Check())
 	case Publish:
-		response.Page, err = reply(store.Publish(*request.Batch))
+		response.Page, err = reply(store.PublishContext(ctx, *request.Batch))
 	case PublishMany:
-		response.Publication, err = reply(store.PublishMany(request.Batches))
+		response.Publication, err = reply(store.PublishManyContext(ctx, request.Batches))
 	case Rotate:
 		response.Generation, err = reply(store.Rotate(request.Layout))
 	case Prune:

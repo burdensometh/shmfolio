@@ -105,6 +105,7 @@ type Status struct {
 	NowNS          int64             `json:"now_ns"`
 	Generation     Generation        `json:"generation"`
 	Pool           pagepool.Summary  `json:"pool"`
+	PublishQueue   QueueStatus       `json:"publish_queue"`
 	NextSequence   uint64            `json:"next_sequence"`
 	Sessions       []SessionView     `json:"sessions"`
 	Counters       observe.Counters  `json:"counters"`

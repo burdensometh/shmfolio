@@ -108,7 +108,10 @@ type endpoint struct {
 
 func (e *endpoint) add(flags *flag.FlagSet) {
 	flags.StringVar(&e.socket, "socket", ".run/control.sock", "Unix control socket")
-	flags.DurationVar(&e.timeout, "timeout", 5*time.Second, "control request timeout")
+	// Publish may wait in the fair writer queue while slow readers hold the
+	// ring; the default matches the writer's default lease window rather than
+	// the short timeout used for fast control calls.
+	flags.DurationVar(&e.timeout, "timeout", 30*time.Second, "control request timeout")
 }
 
 func (e endpoint) client() control.Client {

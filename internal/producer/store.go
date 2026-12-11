@@ -51,6 +51,14 @@ type Store struct {
 	publishLatency observe.Histogram
 	borrowLatency  observe.Histogram
 	closed         bool
+
+	// writerQueue is the strict FIFO admission queue of publish requests that
+	// found the whole ring pinned. Every access is guarded by mu.
+	writerQueue   []*writerWait
+	nextWaitID    uint64
+	queueEnqueued uint64
+	queueAdmitted uint64
+	queueCanceled uint64
 }
 
 func New(cfg Config) (*Store, error) {
