@@ -47,6 +47,13 @@ func (s *Store) Publish(batch region.Batch) (region.Descriptor, error) {
 			Sequence: replaced.Sequence, Channel: replaced.Channel})
 	}
 	s.next++
+	// The frontier advances in memory before the descriptor is visible. The
+	// sidecar update is best effort here: the ring itself carries the valid
+	// pages, and a stale sidecar is reconciled during the next open.
+	if err := s.persistState(false); err != nil {
+		s.events.Log(now, observe.Event{Kind: "state_failed", Generation: s.generation.ID,
+			Sequence: page.Sequence, Note: err.Error()})
+	}
 	s.counters.Writes++
 	s.counters.Samples += uint64(page.Count)
 	s.counters.PayloadBytes += uint64(page.PayloadBytes)
@@ -102,6 +109,15 @@ func (s *Store) Rotate(layout region.Layout) (Generation, error) {
 	s.mapping = mapping
 	s.generation = generation
 	s.directory = pagepool.New(layout.Slots)
+	// A rotation continues the same sequence stream. The new generation starts
+	// at the current frontier, and its durable state is written before the old
+	// file is removed so a crash between the two still recovers the new ring.
+	s.generationStart = s.next
+	s.syncedThrough = s.next - 1
+	s.gaps = nil
+	if err := s.persistState(true); err != nil {
+		return Generation{}, err
+	}
 	s.counters.Rotations++
 	s.events.Log(now, observe.Event{Kind: "rotate", Generation: id, Sequence: s.next, Pages: summary.Retained})
 	if err := old.Remove(); err != nil {
@@ -124,6 +140,15 @@ func (s *Store) Prune(before uint64) (Pruned, error) {
 	for _, page := range removed {
 		s.channels.Evict(page.Channel)
 	}
+	// Pruned positions are deliberately absent; remembering the frontier keeps
+	// a later restart from reporting them as recovery damage.
+	if before-1 > s.prunedThrough {
+		s.prunedThrough = before - 1
+	}
+	s.gaps = trimGaps(s.gaps, s.prunedThrough)
+	if err := s.persistState(true); err != nil {
+		return Pruned{}, err
+	}
 	s.counters.Pruned += uint64(len(removed))
 	s.events.Log(now, observe.Event{Kind: "prune", Generation: s.generation.ID, Sequence: before, Pages: len(removed)})
 	return Pruned{Before: before, Removed: removed}, nil
@@ -139,7 +164,27 @@ func (s *Store) Sync() (SyncResult, error) {
 	if err := s.mapping.Sync(); err != nil {
 		return SyncResult{}, err
 	}
+	s.syncedThrough = s.next - 1
+	if err := s.persistState(true); err != nil {
+		return SyncResult{}, err
+	}
 	s.counters.Syncs++
 	s.events.Log(now, observe.Event{Kind: "sync", Generation: s.generation.ID, Sequence: s.next - 1})
 	return SyncResult{Generation: s.generation.ID, Through: s.next - 1}, nil
+}
+
+// trimGaps drops gap spans that pruning has intentionally removed.
+func trimGaps(gaps []Gap, through uint64) []Gap {
+	out := make([]Gap, 0, len(gaps))
+	for _, gap := range gaps {
+		if gap.Through <= through {
+			continue
+		}
+		if gap.First <= through {
+			gap.First = through + 1
+			gap.Count = gap.Through - gap.First + 1
+		}
+		out = append(out, gap)
+	}
+	return out
 }

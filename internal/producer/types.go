@@ -85,6 +85,7 @@ type Loan struct {
 	Token     string              `json:"token,omitempty"`
 	Position  Position            `json:"position"`
 	Pages     []region.Descriptor `json:"pages"`
+	Gaps      []Gap               `json:"gaps,omitempty"`
 	Missing   uint64              `json:"missing"`
 	Latest    uint64              `json:"latest"`
 	Oldest    uint64              `json:"oldest"`
@@ -106,12 +107,24 @@ type Status struct {
 	Generation     Generation        `json:"generation"`
 	Pool           pagepool.Summary  `json:"pool"`
 	NextSequence   uint64            `json:"next_sequence"`
+	Recovery       RecoveryView      `json:"recovery"`
+	Gaps           []Gap             `json:"gaps"`
 	Sessions       []SessionView     `json:"sessions"`
 	Counters       observe.Counters  `json:"counters"`
 	PublishLatency observe.Latency   `json:"publish_latency"`
 	BorrowLatency  observe.Latency   `json:"borrow_latency"`
 	Channels       []observe.Channel `json:"channels"`
 	Limits         Limits            `json:"limits"`
+}
+
+// RecoveryView reports what startup found in the held-over ring without the
+// per-run gap list, which is surfaced separately.
+type RecoveryView struct {
+	Adopted         bool   `json:"adopted"`
+	Recovered       int    `json:"recovered"`
+	Damaged         int    `json:"damaged"`
+	SyncedThrough   uint64 `json:"synced_through"`
+	GenerationStart uint64 `json:"generation_start"`
 }
 
 type Limits struct {

@@ -21,6 +21,8 @@ func dispatch(store *producer.Store, request Request) Response {
 		response.Events, err = reply(store.Events(request.After, limit, request.Kind))
 	case Inventory:
 		response.Inventory, err = reply(store.Manifest())
+	case Retention:
+		response.Retention, err = reply(store.Retention())
 	case Residency:
 		response.Residency, err = reply(store.Residency())
 	case Check:

@@ -23,7 +23,8 @@ The result of `capture` is the descriptor plus the decoded samples. Compare the 
 ## Publish and look at the active ring
 
 - `emit` creates deterministic input. `ingest -input examples/measurements.ndjson` sends stored inputs, one batch per line.
-- `call -op status` shows the writer instance, current generation, physical layout, publication counters and live subscriber positions. `call -op inventory` shows the ordered descriptors still retained. The status head is the **next** sequence to assign.
+- `call -op status` shows the writer instance, current generation, physical layout, publication counters and live subscriber positions. `call -op inventory` shows the ordered descriptors still retained. The status head is the **next** sequence to assign. `status.recovery` and `status.gaps` summarize what a restart found in the held-over ring.
+- `call -op retention` shows the retained window, the next sequence, the synchronized boundary and every known gap.
 - `call -op events -after 12 -kind publish` reads recent events after ID 12. The returned `next` can be used for a subsequent request even when filtering.
 - `call -op residency` invokes Linux mincore over the active mapping and reports the resident OS-page count for each ring slot. Do this before `inspect` if you need an observation without touching page data.
 - `inspect -from 1 -count 2` reads the actual physical headers. A slot can still contain bytes after its descriptor exits the logical inventory. Reads here can race slot replacement, so the current slot can be empty, changed or invalid. Explicit `-path` with matching `-slots` and `-slot-bytes` inspects a known region directly.
@@ -44,10 +45,14 @@ The cursor moves when the pages are borrowed. Acknowledgment is a separate cumul
 
 - `call -op rotate -slots 12 -slot-bytes 8192` changes the active geometry after outstanding loans drain. A successful rotation retires the prior layout and preserves the next sequence in the current writer.
 - `call -op prune -through 20` logically removes unpinned pages below 20. Held pages remain readable. A later prune can revisit the range once those loans have been returned.
-- `call -op sync` flushes the active file and reports the writer's synchronized frontier. A new writer opens a fresh generation. Prior backing files can be read by explicit path while present.
+- `call -op sync` flushes the active file and reports the writer's synchronized frontier. A restarted writer adopts the same generation and continues the sequence stream; a `rotate` starts a new backing file but keeps numbering. Prior backing files can be read by explicit path while present.
 - `emit -multi` uses the batch control operation, which reports the committed prefix on failure.
 - The writer has a single instance lock per root. Use short private paths because Linux Unix sockets have a bounded pathname. Permissions for files and sockets assume one Unix account owns the processes.
 - Page sizes are OS-page multiples. Limits on per-session loans, ring size, subscriber count, events and socket clients are reported or configurable. Loans and subscriber sessions have separate timeouts.
+
+## Restart and recovery
+
+A writer keeps a `.writer.state` sidecar in its root and adopts the active generation on the next start instead of starting from an empty ring. Pages that still verify after a crash are delivered to new readers with their original sequence numbers, and new writes continue from the recovered frontier, so a reader that opens at `1` (or resumes) keeps following in order. Positions that were assigned but cannot be read back — a page whose checksum fails, a slot torn by an interrupted write, or a file that disappeared — are reported as gaps through `status`, `retention` and `loan.gaps` and are never reassigned. Sequences remain monotonic across restarts and rotations. The sidecar records the durable boundary; without a prior `sync`, the newest unsynchronized tail may come back as a gap rather than a reused sequence.
 
 See [the protocol](PROTOCOL.md) for request and page details. Run `go test ./...` for tests. The native walkthrough in `scripts/smoke.sh` can reuse a built binary.
 

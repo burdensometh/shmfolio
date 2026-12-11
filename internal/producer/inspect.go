@@ -19,6 +19,11 @@ func (s *Store) Status() (Status, error) {
 	out := Status{
 		Instance: s.instance, StartedNS: s.started.UnixNano(), NowNS: now.UnixNano(),
 		Generation: s.generation, Pool: s.directory.Summary(), NextSequence: s.next,
+		Recovery: RecoveryView{
+			Adopted: s.recovery.Adopted, Recovered: s.recovery.Recovered, Damaged: s.recovery.Damaged,
+			SyncedThrough: s.syncedThrough, GenerationStart: s.generationStart,
+		},
+		Gaps:     statusGaps(s.gaps),
 		Sessions: make([]SessionView, 0, len(s.sessions)), Counters: s.counters,
 		PublishLatency: s.publishLatency.Snapshot(), BorrowLatency: s.borrowLatency.Snapshot(),
 		Channels: s.channels.Snapshot(), Limits: Limits{
@@ -48,6 +53,14 @@ func (s *Store) Events(after uint64, limit int, kind string) (observe.EventWindo
 		return observe.EventWindow{}, problem(Invalid, "event limit must be 1..1024")
 	}
 	return s.events.After(after, limit, kind), nil
+}
+
+// statusGaps returns a non-nil gap slice so the JSON field is a stable array.
+func statusGaps(gaps []Gap) []Gap {
+	if gaps == nil {
+		return []Gap{}
+	}
+	return slices.Clone(gaps)
 }
 
 func (s *Store) Residency() (region.Residency, error) {

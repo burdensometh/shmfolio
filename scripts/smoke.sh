@@ -61,3 +61,45 @@ assert read("summary.json")["selected_samples"] == 5
 assert read("replayed.json")["pages"][0]["samples"][0]["reading"] == 20.25
 print("smoke capture and replay: archived 3 pages and replayed the selected page")
 PY
+
+# Restart the writer on the same root and confirm it adopts the synced ring,
+# continues the sequence stream, and still delivers the original pages.
+"$binary" call -socket "$socket" -op sync >/dev/null
+kill "$writer" 2>/dev/null || true
+wait "$writer" 2>/dev/null || true
+writer=
+"$binary" serve -root "$root" -socket "$socket" -slots 4 >>"$root/server.log" 2>&1 &
+writer=$!
+i=0
+until "$binary" call -socket "$socket" -op ping >/dev/null 2>&1; do
+  i=$((i + 1))
+  if [ "$i" -ge 100 ] || ! kill -0 "$writer" 2>/dev/null; then
+    cat "$root/server.log"
+    exit 1
+  fi
+  sleep .025
+done
+"$binary" call -socket "$socket" -op retention >"$root/retention.json"
+"$binary" emit -socket "$socket" -channel temperature -pages 1 -samples 1 >"$root/after.json"
+"$binary" capture -socket "$socket" -subscriber restart -next 1 -count 8 >"$root/restart.json"
+python3 -B - "$root" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+def read(name):
+    return json.loads((root / name).read_text())
+retention = read("retention.json")["retention"]
+assert retention["adopted"] is True, retention
+assert retention["next_sequence"] == 5, retention
+assert retention["oldest"] == 1 and retention["newest"] == 4, retention
+assert retention["gaps"] == [], retention
+after = read("after.json")["page"]
+assert after["sequence"] == 5, after
+pages = read("restart.json")
+# Sequence 1 has now been recycled by the four-slot ring; 2..5 remain.
+assert [p["descriptor"]["sequence"] for p in pages["pages"]] == [2, 3, 4, 5], pages
+assert pages["loan"]["missing"] == 1 and not pages["loan"].get("gaps"), pages["loan"]
+print("smoke restart: adopted generation, continued at sequence 5, delivered 2..5")
+PY

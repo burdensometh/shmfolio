@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -37,21 +38,44 @@ func (r *RootLock) Dir() string {
 	return r.dir
 }
 
-func (r *RootLock) NextGeneration() (uint64, error) {
+// Generations returns every region generation file in the root, newest first.
+func (r *RootLock) Generations() ([]uint64, error) {
 	entries, err := os.ReadDir(r.dir)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	var newest uint64
+	var out []uint64
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
-		gen, ok := GenerationName(entry.Name())
-		if ok {
-			newest = max(newest, gen)
+		if gen, ok := GenerationName(entry.Name()); ok {
+			out = append(out, gen)
 		}
 	}
+	slices.SortFunc(out, func(a, b uint64) int {
+		if a > b {
+			return -1
+		}
+		if a < b {
+			return 1
+		}
+		return 0
+	})
+	return out, nil
+}
+
+// NextGeneration numbers a fresh generation above every existing file so a
+// retired layout can never be handed out again.
+func (r *RootLock) NextGeneration() (uint64, error) {
+	generations, err := r.Generations()
+	if err != nil {
+		return 0, err
+	}
+	if len(generations) == 0 {
+		return 1, nil
+	}
+	newest := generations[0]
 	if newest == ^uint64(0) {
 		return 0, fmt.Errorf("region generation exhausted")
 	}

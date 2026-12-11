@@ -51,6 +51,19 @@ func Open(path string, layout Layout) (*Mapping, error) {
 	return mapFile(file, layout, false)
 }
 
+// OpenWritable opens an existing region for a writer that is adopting it
+// after a restart. It never creates or truncates the file.
+func OpenWritable(path string, layout Layout) (*Mapping, error) {
+	if err := layout.Validate(os.Getpagesize()); err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(path, os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	return mapFile(file, layout, true)
+}
+
 func mapFile(file *os.File, layout Layout, writable bool) (*Mapping, error) {
 	info, err := file.Stat()
 	if err != nil {
@@ -118,6 +131,15 @@ func (m *Mapping) Read(index int, expected uint64, samples bool) (Page, error) {
 	return Page{Descriptor: Descriptor{
 		Header: header, Slot: index, Offset: offset, Path: m.path, Layout: m.layout,
 	}, Samples: records}, nil
+}
+
+// Probe reports what a slot declares without requiring the page to validate.
+func (m *Mapping) Probe(index int) (Probe, error) {
+	slot, err := m.slot(index)
+	if err != nil {
+		return Probe{}, err
+	}
+	return Inspect(slot), nil
 }
 
 func (m *Mapping) Identity() (Identity, error) {

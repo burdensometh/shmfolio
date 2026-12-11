@@ -64,6 +64,28 @@ func (d *Directory) Install(page region.Descriptor) (region.Descriptor, error) {
 	return old.Page, nil
 }
 
+// Recover installs a validated descriptor during writer startup. Unlike
+// Install it permits sequence gaps: a position whose bytes never completed on
+// disk is skipped and stays absent from the logical directory.
+func (d *Directory) Recover(page region.Descriptor) error {
+	if page.Slot < 0 || page.Slot >= len(d.slots) || page.Sequence == 0 || page.Generation == 0 {
+		return fmt.Errorf("invalid recovered descriptor")
+	}
+	if d.slots[page.Slot].Page.Sequence != 0 {
+		return fmt.Errorf("slot %d already holds a recovered page", page.Slot)
+	}
+	if _, exists := d.bySequence[page.Sequence]; exists {
+		return fmt.Errorf("sequence %d appears in more than one slot", page.Sequence)
+	}
+	if len(d.order) != 0 && d.order[len(d.order)-1] >= page.Sequence {
+		return fmt.Errorf("recovered page %d is out of sequence order", page.Sequence)
+	}
+	d.order = append(d.order, page.Sequence)
+	d.bySequence[page.Sequence] = page.Slot
+	d.slots[page.Slot] = Entry{Page: page}
+	return nil
+}
+
 func (d *Directory) removeOrder(sequence uint64) {
 	delete(d.bySequence, sequence)
 	i, _ := slices.BinarySearch(d.order, sequence)

@@ -2,6 +2,7 @@ package producer
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -177,6 +178,7 @@ func (s *Store) Borrow(token string, count int) (Loan, error) {
 	}
 	pages := s.directory.From(entry.next, count)
 	summary := s.directory.Summary()
+	start := entry.next
 	out := Loan{Pages: pages, Latest: s.next - 1, Oldest: summary.Oldest}
 	if len(pages) == 0 {
 		s.counters.EmptyReads++
@@ -184,6 +186,9 @@ func (s *Store) Borrow(token string, count int) (Loan, error) {
 		entry.next = s.next
 		entry.missing += out.Missing
 		s.counters.MissingPages += out.Missing
+		// Report damage in the skipped range so a restart hole is visible even
+		// when the reader jumps straight to the head.
+		out.Gaps = gapsBetween(s.gaps, start, entry.next)
 		out.Position = s.position(entry, true)
 		return out, nil
 	}
@@ -201,6 +206,9 @@ func (s *Store) Borrow(token string, count int) (Loan, error) {
 	entry.delivered = entry.next - 1
 	entry.missing += out.Missing
 	s.counters.MissingPages += out.Missing
+	// Gaps this borrow advances over are the known-damaged positions between
+	// the old cursor and the new one.
+	out.Gaps = gapsBetween(s.gaps, start, entry.next)
 	until := now.Add(s.cfg.LeaseTTL)
 	entry.loans[loanID] = loanState{pages: pages, until: until}
 	out.Token = loanID
@@ -265,4 +273,54 @@ func (s *Store) Manifest() ([]region.Descriptor, error) {
 		return nil, err
 	}
 	return s.directory.From(1, s.generation.Layout.Slots), nil
+}
+
+// Retention reports the retained window, the frontier, and the known gaps in
+// one locked view so a reader can reconcile a position after a restart.
+func (s *Store) Retention() (Retention, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.locked(); err != nil {
+		return Retention{}, err
+	}
+	summary := s.directory.Summary()
+	gaps := slices.Clone(s.gaps)
+	if gaps == nil {
+		gaps = []Gap{}
+	}
+	return Retention{
+		Generation: s.generation.ID, Next: s.next, Oldest: summary.Oldest, Newest: summary.Newest,
+		SyncedThrough: s.syncedThrough, GenerationStart: s.generationStart, Gaps: gaps,
+		Adopted: s.recovery.Adopted,
+	}, nil
+}
+
+// Retention is a reader-facing summary of what the writer can still deliver.
+type Retention struct {
+	Generation      uint64 `json:"generation"`
+	Next            uint64 `json:"next_sequence"`
+	Oldest          uint64 `json:"oldest"`
+	Newest          uint64 `json:"newest"`
+	SyncedThrough   uint64 `json:"synced_through"`
+	GenerationStart uint64 `json:"generation_start"`
+	Adopted         bool   `json:"adopted"`
+	Gaps            []Gap  `json:"gaps"`
+}
+
+// gapsBetween clips the recorded gap list to [from, to). The end bound is
+// exclusive so a reader opening at the head sees no spurious trailing gap.
+func gapsBetween(gaps []Gap, from, to uint64) []Gap {
+	if len(gaps) == 0 || from >= to {
+		return nil
+	}
+	out := make([]Gap, 0, len(gaps))
+	for _, gap := range gaps {
+		low := max(gap.First, from)
+		high := min(gap.Through, to-1)
+		if low > high {
+			continue
+		}
+		out = append(out, Gap{First: low, Through: high, Count: high - low + 1, Reason: gap.Reason})
+	}
+	return out
 }

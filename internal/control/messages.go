@@ -19,6 +19,7 @@ const (
 	Status      = "status"
 	Events      = "events"
 	Inventory   = "inventory"
+	Retention   = "retention"
 	Residency   = "residency"
 	Check       = "check"
 	Publish     = "publish"
@@ -59,6 +60,7 @@ type Response struct {
 	Status      *producer.Status      `json:"status,omitempty"`
 	Events      *observe.EventWindow  `json:"events,omitempty"`
 	Inventory   *[]region.Descriptor  `json:"inventory,omitempty"`
+	Retention   *producer.Retention   `json:"retention,omitempty"`
 	Residency   *region.Residency     `json:"residency,omitempty"`
 	Check       *producer.Consistency `json:"check,omitempty"`
 	Page        *region.Descriptor    `json:"page,omitempty"`
@@ -110,7 +112,7 @@ func (request Request) Validate() error {
 		if request.Session == "" {
 			return fmt.Errorf("%s needs a subscriber ticket", request.Op)
 		}
-	case Ping, Status, Events, Inventory, Residency, Check, Rotate, Prune, Sync:
+	case Ping, Status, Events, Inventory, Retention, Residency, Check, Rotate, Prune, Sync:
 	default:
 		return fmt.Errorf("unknown operation %q", request.Op)
 	}

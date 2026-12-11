@@ -82,6 +82,30 @@ func checksum(header, payload []byte) uint32 {
 	return crc32.Update(crc, pageCRC, payload)
 }
 
+// Probe reports the raw publication word and the identity fields a slot
+// declares, even when the page as a whole does not validate. Recovery uses it
+// so a damaged or half-written position still reserves its sequence instead of
+// being silently reused.
+type Probe struct {
+	Publication uint64
+	Sequence    uint64
+	Generation  uint64
+	Signed      bool
+}
+
+func Inspect(slot []byte) Probe {
+	if len(slot) < HeaderBytes {
+		return Probe{}
+	}
+	out := Probe{Publication: loadPublication(slot)}
+	if binary.LittleEndian.Uint64(slot[8:16]) == signature {
+		out.Signed = true
+		out.Sequence = binary.LittleEndian.Uint64(slot[32:40])
+		out.Generation = binary.LittleEndian.Uint64(slot[24:32])
+	}
+	return out
+}
+
 func parseHeader(buf []byte, expected uint64) (Header, int, error) {
 	order := binary.LittleEndian
 	if len(buf) < HeaderBytes || order.Uint64(buf[8:16]) != signature {

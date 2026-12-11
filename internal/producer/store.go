@@ -35,22 +35,27 @@ type loanState struct {
 }
 
 type Store struct {
-	mu             sync.Mutex
-	cfg            Config
-	root           *region.RootLock
-	mapping        *region.Mapping
-	directory      *pagepool.Directory
-	generation     Generation
-	next           uint64
-	instance       string
-	started        time.Time
-	sessions       map[string]*session
-	events         observe.Journal
-	channels       observe.Channels
-	counters       observe.Counters
-	publishLatency observe.Histogram
-	borrowLatency  observe.Histogram
-	closed         bool
+	mu              sync.Mutex
+	cfg             Config
+	root            *region.RootLock
+	mapping         *region.Mapping
+	directory       *pagepool.Directory
+	generation      Generation
+	next            uint64
+	generationStart uint64
+	syncedThrough   uint64
+	prunedThrough   uint64
+	gaps            []Gap
+	recovery        Recovery
+	instance        string
+	started         time.Time
+	sessions        map[string]*session
+	events          observe.Journal
+	channels        observe.Channels
+	counters        observe.Counters
+	publishLatency  observe.Histogram
+	borrowLatency   observe.Histogram
+	closed          bool
 }
 
 func New(cfg Config) (*Store, error) {
@@ -69,10 +74,6 @@ func New(cfg Config) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	id, err := root.NextGeneration()
-	if err != nil {
-		return nil, errors.Join(err, root.Close())
-	}
 	instance := cfg.InstanceTag
 	if instance == "" {
 		instance, err = newToken()
@@ -80,18 +81,179 @@ func New(cfg Config) (*Store, error) {
 			return nil, errors.Join(err, root.Close())
 		}
 	}
-	mapping, generation, err := openGeneration(root.Dir(), id, cfg.Layout)
+	state, hasState, err := readState(root.Dir())
 	if err != nil {
 		return nil, errors.Join(err, root.Close())
 	}
 	s := &Store{
-		cfg: cfg, root: root, mapping: mapping, generation: generation,
-		directory: pagepool.New(cfg.Layout.Slots), next: 1,
+		cfg: cfg, root: root, next: 1, generationStart: 1,
 		instance: instance, started: cfg.Now(), sessions: make(map[string]*session),
 		events: observe.NewJournal(cfg.EventCapacity), channels: observe.NewChannels(),
 	}
-	s.events.Log(s.started, observe.Event{Kind: "start", Generation: id})
+	// Prefer the ring recorded in the sidecar so a restart keeps both the
+	// geometry and the sequence stream. Only a root with no usable history
+	// starts a brand-new generation at sequence one.
+	if hasState && fileExists(generationPath(root.Dir(), state.Generation)) {
+		recovered, err := s.adopt(root.Dir(), state)
+		if err != nil {
+			return nil, errors.Join(err, root.Close())
+		}
+		s.recovery = *recovered
+		if err := s.persistState(false); err != nil {
+			return nil, errors.Join(err, s.closeFiles())
+		}
+	} else if hasState {
+		// The recorded region is gone. Keep its frontier so sequences are never
+		// reissued, but start a fresh file and mark the lost window as damage.
+		if err := s.create(root.Dir(), cfg.Layout, state.Generation); err != nil {
+			return nil, errors.Join(err, root.Close())
+		}
+		s.carryFrontier(state)
+		if err := s.persistState(true); err != nil {
+			return nil, errors.Join(err, s.closeFiles())
+		}
+	} else if recovered, ok := discoverState(root, cfg.Layout); ok {
+		state = recovered
+		adopted, err := s.adopt(root.Dir(), state)
+		if err != nil {
+			return nil, errors.Join(err, root.Close())
+		}
+		s.recovery = *adopted
+		if err := s.persistState(false); err != nil {
+			return nil, errors.Join(err, s.closeFiles())
+		}
+	} else {
+		if err := s.create(root.Dir(), cfg.Layout, 0); err != nil {
+			return nil, errors.Join(err, root.Close())
+		}
+		if err := s.persistState(false); err != nil {
+			return nil, errors.Join(err, s.closeFiles())
+		}
+	}
+	s.events.Log(s.started, observe.Event{Kind: "start", Generation: s.generation.ID, Sequence: s.next})
+	if s.recovery.Adopted {
+		s.events.Log(s.started, observe.Event{Kind: "recover", Generation: s.generation.ID,
+			Sequence: s.next, Pages: s.recovery.Recovered, Note: fmt.Sprintf("%d damaged", s.recovery.Damaged)})
+	}
 	return s, nil
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// discoverState reconstructs what it can without a sidecar by adopting the
+// newest region file and scanning every surviving generation for its highest
+// valid sequence, so a lost sidecar after a rotation cannot lower the frontier
+// below a sequence that was already delivered.
+func discoverState(root *region.RootLock, layout region.Layout) (diskState, bool) {
+	generations, err := root.Generations()
+	if err != nil || len(generations) == 0 {
+		return diskState{}, false
+	}
+	var newestGen uint64
+	var newestLayout region.Layout
+	var floor uint64
+	for _, gen := range generations {
+		size, statErr := fileBytes(generationPath(root.Dir(), gen))
+		if statErr != nil {
+			continue
+		}
+		chosen, ok := chooseLayout(size, layout)
+		if !ok {
+			chosen, ok = inferLayout(size, layout.SlotBytes, Defaults("").Layout.SlotBytes)
+		}
+		if !ok {
+			continue
+		}
+		if newestGen == 0 {
+			newestGen, newestLayout = gen, chosen
+		}
+		if mapping, openErr := region.Open(generationPath(root.Dir(), gen), chosen); openErr == nil {
+			for _, slot := range scanGeneration(mapping, gen) {
+				if !slot.damaged {
+					floor = max(floor, slot.sequence)
+				}
+			}
+			_ = mapping.Close()
+		}
+	}
+	if newestGen == 0 {
+		return diskState{}, false
+	}
+	next := floor + 1
+	if next == 0 {
+		next = 1
+	}
+	return diskState{Generation: newestGen, Layout: newestLayout, GenerationStart: 1, NextSequence: next}, true
+}
+
+func (s *Store) create(root string, layout region.Layout, floor uint64) error {
+	id, err := s.root.NextGeneration()
+	if err != nil {
+		return err
+	}
+	// A generation identity is never reused. If the recorded ring vanished, the
+	// replacement still numbers above it so old descriptors cannot alias it.
+	if id <= floor {
+		id = floor + 1
+	}
+	mapping, generation, err := openGeneration(root, id, layout)
+	if err != nil {
+		return err
+	}
+	s.mapping = mapping
+	s.generation = generation
+	s.directory = pagepool.New(layout.Slots)
+	s.next = 1
+	s.generationStart = 1
+	return nil
+}
+
+func (s *Store) adopt(root string, state diskState) (*Recovery, error) {
+	mapping, generation, directory, recovery, err := recoverGeneration(root, state.Generation, state.Layout, state)
+	if err != nil {
+		return nil, err
+	}
+	s.mapping = mapping
+	s.generation = generation
+	s.directory = directory
+	s.next = recovery.NextSequence
+	s.generationStart = recovery.GenerationStart
+	s.syncedThrough = recovery.SyncedThrough
+	s.prunedThrough = state.PrunedThrough
+	s.gaps = mergeGaps(state.Gaps, recovery.Gaps)
+	recovery.Gaps = nil
+	return recovery, nil
+}
+
+// carryFrontier keeps the recorded sequence stream when the backing region
+// disappeared. The new file starts empty, so every position the old writer had
+// assigned is reported as a gap instead of being silently reassigned.
+func (s *Store) carryFrontier(state diskState) {
+	first := max(state.GenerationStart, state.PrunedThrough+1)
+	s.generationStart = first
+	s.syncedThrough = 0
+	s.prunedThrough = state.PrunedThrough
+	s.next = max(state.NextSequence, first)
+	s.recovery = Recovery{Adopted: false, Generation: s.generation.ID, NextSequence: s.next,
+		GenerationStart: first}
+	// The whole assigned window is gone from disk. Record it as one span so the
+	// gap history stays bounded no matter how long the writer ran.
+	if first < s.next {
+		lost := []Gap{{First: first, Through: s.next - 1, Count: s.next - first, Reason: "missing"}}
+		s.gaps = mergeGaps(state.Gaps, lost)
+	} else {
+		s.gaps = mergeGaps(state.Gaps)
+	}
+}
+
+func (s *Store) closeFiles() error {
+	if s.mapping == nil {
+		return s.root.Close()
+	}
+	return errors.Join(s.mapping.Close(), s.root.Close())
 }
 
 func openGeneration(root string, id uint64, layout region.Layout) (*region.Mapping, Generation, error) {
@@ -125,7 +287,10 @@ func (s *Store) Close() error {
 		s.clearSession(session, s.cfg.Now())
 	}
 	clear(s.sessions)
-	return errors.Join(s.mapping.Close(), s.root.Close())
+	// Persist the frontier before the mapping goes away so a clean shutdown
+	// can be picked up by the next process.
+	stateErr := s.persistState(true)
+	return errors.Join(stateErr, s.mapping.Close(), s.root.Close())
 }
 
 func (s *Store) locked() (time.Time, error) {
