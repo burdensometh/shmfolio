@@ -20,6 +20,7 @@ func (a application) call(ctx context.Context, args []string) error {
 	flags.StringVar(&request.Subscriber, "subscriber", "", "subscriber name")
 	flags.StringVar(&request.Session, "session", "", "subscriber ticket")
 	flags.StringVar(&request.Token, "token", "", "loan ticket")
+	flags.StringVar(&request.Channel, "channel", "", "channel filter for an open subscription")
 	flags.Uint64Var(&request.Next, "next", 0, "starting sequence, zero follows the head")
 	flags.Uint64Var(&request.Through, "through", 0, "acknowledgment or prune boundary")
 	flags.Uint64Var(&request.After, "after", 0, "event ID already seen")

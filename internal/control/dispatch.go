@@ -36,7 +36,7 @@ func dispatch(store *producer.Store, request Request) Response {
 	case Sync:
 		response.Sync, err = reply(store.Sync())
 	case Open:
-		response.Position, err = reply(store.Open(request.Subscriber, request.Session, request.Next))
+		response.Position, err = reply(store.Open(request.Subscriber, request.Session, request.Next, request.Channel))
 	case Heartbeat:
 		response.Position, err = reply(store.Heartbeat(request.Session))
 	case Borrow:

@@ -42,6 +42,7 @@ type Request struct {
 	Subscriber string         `json:"subscriber,omitempty"`
 	Session    string         `json:"session,omitempty"`
 	Token      string         `json:"token,omitempty"`
+	Channel    string         `json:"channel,omitempty"`
 	Next       uint64         `json:"next,omitempty"`
 	Through    uint64         `json:"through,omitempty"`
 	Count      int            `json:"count,omitempty"`

@@ -19,6 +19,7 @@ type readingOptions struct {
 	endpoint
 	subscriber string
 	session    string
+	channel    string
 	start      uint64
 	slots      int
 	ack        bool
@@ -29,8 +30,9 @@ func (o *readingOptions) add(flags *flag.FlagSet) {
 	o.endpoint.add(flags)
 	flags.StringVar(&o.subscriber, "subscriber", "local-console", "subscriber name")
 	flags.StringVar(&o.session, "session", "", "resume an existing ticket")
+	flags.StringVar(&o.channel, "channel", "", "only borrow pages of this channel (empty reads all channels)")
 	flags.Uint64Var(&o.start, "next", 0, "start at sequence (zero follows current head)")
-	flags.IntVar(&o.slots, "count", 1, "maximum pages per loan")
+	flags.IntVar(&o.slots, "count", 1, "maximum matching pages per loan")
 	flags.BoolVar(&o.ack, "ack", false, "acknowledge the last successfully read page")
 	flags.BoolVar(&o.detach, "detach", false, "leave subscriber registered after reading")
 }
@@ -53,7 +55,7 @@ func (a application) capture(ctx context.Context, args []string) (result error) 
 	if err := parse(flags, args); err != nil {
 		return err
 	}
-	s, err := reader.Open(ctx, o.client(), o.subscriber, o.session, o.start)
+	s, err := reader.Open(ctx, o.client(), o.subscriber, o.session, o.start, o.channel)
 	if err != nil {
 		return err
 	}
@@ -111,7 +113,7 @@ func (a application) follow(ctx context.Context, args []string) (result error) {
 		ctx, cancel = context.WithTimeout(ctx, *duration)
 		defer cancel()
 	}
-	s, err := reader.Open(ctx, o.client(), o.subscriber, o.session, o.start)
+	s, err := reader.Open(ctx, o.client(), o.subscriber, o.session, o.start, o.channel)
 	if err != nil {
 		return err
 	}

@@ -20,6 +20,7 @@ const MaxPublishPages = 128
 type session struct {
 	token     string
 	name      string
+	channel   string
 	opened    time.Time
 	touched   time.Time
 	next      uint64

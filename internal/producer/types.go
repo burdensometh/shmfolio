@@ -72,6 +72,7 @@ type Generation struct {
 type Position struct {
 	Session    string `json:"session,omitempty"`
 	Subscriber string `json:"subscriber"`
+	Channel    string `json:"channel,omitempty"`
 	Next       uint64 `json:"next"`
 	Delivered  uint64 `json:"delivered"`
 	Acked      uint64 `json:"acked"`
@@ -84,6 +85,7 @@ type Position struct {
 type Loan struct {
 	Token     string              `json:"token,omitempty"`
 	Position  Position            `json:"position"`
+	Channel   string              `json:"channel,omitempty"`
 	Pages     []region.Descriptor `json:"pages"`
 	Missing   uint64              `json:"missing"`
 	Latest    uint64              `json:"latest"`

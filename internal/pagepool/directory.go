@@ -106,6 +106,18 @@ func (d *Directory) From(start uint64, limit int) []region.Descriptor {
 	return pages
 }
 
+// EntriesFrom returns every retained entry in sequence order at or after start.
+// Unlike From it applies no limit, so callers can scan past pages that do not
+// match a subscription filter while advancing their own cursor.
+func (d *Directory) EntriesFrom(start uint64) []Entry {
+	i, _ := slices.BinarySearch(d.order, start)
+	entries := make([]Entry, 0, len(d.order)-i)
+	for _, seq := range d.order[i:] {
+		entries = append(entries, d.slots[d.bySequence[seq]])
+	}
+	return entries
+}
+
 func (d *Directory) ForgetBefore(frontier uint64) []region.Descriptor {
 	removed := make([]region.Descriptor, 0)
 	keep := d.order[:0]

@@ -15,15 +15,40 @@ func validSubscriber(name string) bool {
 		strings.IndexFunc(name, func(r rune) bool { return r <= 32 || r == 127 }) < 0
 }
 
-func (s *Store) Open(name, resume string, next uint64) (Position, error) {
+// Open opens a subscriber position. The optional channel restricts the
+// subscription to pages of one measurement channel; an empty channel means a
+// full subscription that receives every channel in sequence order. The
+// variadic channel argument keeps the original three-argument call shape
+// working for full subscriptions.
+func (s *Store) Open(name, resume string, next uint64, channels ...string) (Position, error) {
+	channel := ""
+	if len(channels) > 0 {
+		channel = channels[0]
+	}
+	return s.OpenChannel(name, resume, next, channel)
+}
+
+func (s *Store) OpenChannel(name, resume string, next uint64, channel string) (Position, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.openLocked(name, resume, next, channel)
+}
+
+// OpenWithChannel is an explicit alias for OpenChannel.
+func (s *Store) OpenWithChannel(name, resume string, next uint64, channel string) (Position, error) {
+	return s.OpenChannel(name, resume, next, channel)
+}
+
+func (s *Store) openLocked(name, resume string, next uint64, channel string) (Position, error) {
 	now, err := s.locked()
 	if err != nil {
 		return Position{}, err
 	}
 	if !validSubscriber(name) {
 		return Position{}, problem(Invalid, "subscriber name must have 1..80 visible bytes")
+	}
+	if channel != "" && !region.ValidChannel(channel) {
+		return Position{}, problem(Invalid, "channel must contain 1..%d bytes without spaces or controls", region.MaxChannelBytes)
 	}
 	if resume != "" {
 		existing, err := s.findSession(resume, now)
@@ -33,9 +58,12 @@ func (s *Store) Open(name, resume string, next uint64) (Position, error) {
 		if existing.name != name {
 			return Position{}, problem(NoSession, "resume ticket belongs to a different subscriber")
 		}
+		if channel != "" && existing.channel != channel {
+			return Position{}, problem(Invalid, "resume ticket is bound to channel %q, not %q", existing.channel, channel)
+		}
 		s.counters.Reconnected++
 		s.events.Log(now, observe.Event{Kind: "reconnect", Generation: s.generation.ID,
-			Subscriber: name, Sequence: existing.next})
+			Subscriber: name, Channel: existing.channel, Sequence: existing.next})
 		return s.position(existing, true), nil
 	}
 	if len(s.sessions) >= s.cfg.MaxSessions {
@@ -51,12 +79,12 @@ func (s *Store) Open(name, resume string, next uint64) (Position, error) {
 	if err != nil {
 		return Position{}, err
 	}
-	entry := &session{token: token, name: name, opened: now, touched: now, next: next,
+	entry := &session{token: token, name: name, channel: channel, opened: now, touched: now, next: next,
 		loans: make(map[string]loanState)}
 	s.sessions[token] = entry
 	s.counters.Opened++
 	s.events.Log(now, observe.Event{Kind: "open", Generation: s.generation.ID,
-		Subscriber: name, Sequence: next})
+		Subscriber: name, Channel: channel, Sequence: next})
 	return s.position(entry, true), nil
 }
 
@@ -70,7 +98,7 @@ func (s *Store) findSession(token string, now time.Time) (*session, error) {
 }
 
 func (s *Store) position(entry *session, includeToken bool) Position {
-	out := Position{Subscriber: entry.name, Next: entry.next, Delivered: entry.delivered, Acked: entry.acked,
+	out := Position{Subscriber: entry.name, Channel: entry.channel, Next: entry.next, Delivered: entry.delivered, Acked: entry.acked,
 		Loans: len(entry.loans), ExpiresNS: entry.touched.Add(s.cfg.SessionTTL).UnixNano(),
 		OpenedNS: entry.opened.UnixNano(), Missing: entry.missing}
 	if includeToken {
@@ -175,9 +203,20 @@ func (s *Store) Borrow(token string, count int) (Loan, error) {
 	if len(entry.loans) >= s.cfg.MaxLoans {
 		return Loan{}, problem(Limit, "subscriber has %d outstanding loans", len(entry.loans))
 	}
+	if entry.channel == "" {
+		return s.borrowFull(entry, count, now)
+	}
+	return s.borrowChannel(entry, count, now)
+}
+
+// borrowFull is the original whole-stream borrow: the next count retained
+// pages in sequence order are all loaned. Gaps in the sequence stream
+// (pruned or overwritten pages) are reported as missing and the cursor
+// advances over them.
+func (s *Store) borrowFull(entry *session, count int, now time.Time) (Loan, error) {
 	pages := s.directory.From(entry.next, count)
 	summary := s.directory.Summary()
-	out := Loan{Pages: pages, Latest: s.next - 1, Oldest: summary.Oldest}
+	out := Loan{Channel: entry.channel, Pages: pages, Latest: s.next - 1, Oldest: summary.Oldest}
 	if len(pages) == 0 {
 		s.counters.EmptyReads++
 		out.Missing = s.next - entry.next
@@ -187,6 +226,70 @@ func (s *Store) Borrow(token string, count int) (Loan, error) {
 		out.Position = s.position(entry, true)
 		return out, nil
 	}
+	for _, page := range pages {
+		out.Missing += page.Sequence - entry.next
+		entry.next = page.Sequence + 1
+	}
+	entry.delivered = entry.next - 1
+	entry.missing += out.Missing
+	s.counters.MissingPages += out.Missing
+	return s.commitBorrow(entry, pages, out, now)
+}
+
+// borrowChannel serves a channel-filtered subscription. The ordered directory
+// is scanned from the session cursor; at most count pages of the bound
+// channel are loaned (and therefore pinned). Pages of other channels are
+// crossed: the cursor advances past them as usual, but they are neither
+// pinned nor counted as missing. Sequence numbers absent from the directory
+// remain missing, exactly as on a full subscription.
+func (s *Store) borrowChannel(entry *session, count int, now time.Time) (Loan, error) {
+	summary := s.directory.Summary()
+	out := Loan{Channel: entry.channel, Pages: make([]region.Descriptor, 0, count),
+		Latest: s.next - 1, Oldest: summary.Oldest}
+	cursor := entry.next
+	reachedDirectoryEnd := true
+	for _, held := range s.directory.EntriesFrom(cursor) {
+		page := held.Page
+		if page.Sequence > cursor {
+			gap := page.Sequence - cursor
+			out.Missing += gap
+			entry.missing += gap
+			s.counters.MissingPages += gap
+		}
+		cursor = page.Sequence + 1
+		if page.Channel != entry.channel {
+			continue
+		}
+		out.Pages = append(out.Pages, page)
+		if len(out.Pages) == count {
+			reachedDirectoryEnd = false
+			break
+		}
+	}
+	if reachedDirectoryEnd && cursor < s.next {
+		// The scan covered every retained page at or after the cursor; the
+		// remaining sequence numbers up to the writer head were pruned or
+		// overwritten before this subscription reached them.
+		gap := s.next - cursor
+		out.Missing += gap
+		entry.missing += gap
+		s.counters.MissingPages += gap
+		cursor = s.next
+	}
+	entry.next = cursor
+	if len(out.Pages) == 0 {
+		s.counters.EmptyReads++
+		out.Position = s.position(entry, true)
+		return out, nil
+	}
+	entry.delivered = out.Pages[len(out.Pages)-1].Sequence
+	return s.commitBorrow(entry, out.Pages, out, now)
+}
+
+// commitBorrow pins the selected pages, records the outstanding loan and
+// fills the loan envelope. The caller has already advanced the session
+// cursor and accumulated missing counters.
+func (s *Store) commitBorrow(entry *session, pages []region.Descriptor, out Loan, now time.Time) (Loan, error) {
 	loanID, err := newToken()
 	if err != nil {
 		return Loan{}, err
@@ -195,12 +298,7 @@ func (s *Store) Borrow(token string, count int) (Loan, error) {
 		if _, ok := s.directory.Loan(page.Sequence); !ok {
 			panic(fmt.Sprintf("sequence %d missing during locked borrow", page.Sequence))
 		}
-		out.Missing += page.Sequence - entry.next
-		entry.next = page.Sequence + 1
 	}
-	entry.delivered = entry.next - 1
-	entry.missing += out.Missing
-	s.counters.MissingPages += out.Missing
 	until := now.Add(s.cfg.LeaseTTL)
 	entry.loans[loanID] = loanState{pages: pages, until: until}
 	out.Token = loanID
@@ -209,7 +307,7 @@ func (s *Store) Borrow(token string, count int) (Loan, error) {
 	s.counters.Loans++
 	s.counters.LoanPages += uint64(len(pages))
 	s.events.Log(now, observe.Event{Kind: "borrow", Generation: s.generation.ID, Subscriber: entry.name,
-		Sequence: pages[0].Sequence, Pages: len(pages)})
+		Channel: entry.channel, Sequence: pages[0].Sequence, Pages: len(pages)})
 	return out, nil
 }
 

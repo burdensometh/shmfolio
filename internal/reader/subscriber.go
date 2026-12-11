@@ -15,22 +15,49 @@ type Subscriber struct {
 	client   control.Client
 	cache    *Cache
 	position producer.Position
+	channel  string
 	closed   bool
 }
 
-func Open(ctx context.Context, client control.Client, name, session string, start uint64) (*Subscriber, error) {
-	response, err := client.Call(ctx, control.Request{Op: control.Open, Subscriber: name, Session: session, Next: start})
+// Open opens a subscriber session. The optional channel selects a
+// channel-filtered subscription; with no channel the subscription reads
+// every channel in sequence order.
+func Open(ctx context.Context, client control.Client, name, session string, start uint64, channels ...string) (*Subscriber, error) {
+	channel := ""
+	if len(channels) > 0 {
+		channel = channels[0]
+	}
+	return OpenChannel(ctx, client, name, session, start, channel)
+}
+
+// OpenChannel opens a subscriber bound to one measurement channel. An empty
+// channel opens the unfiltered full subscription.
+func OpenChannel(ctx context.Context, client control.Client, name, session string, start uint64, channel string) (*Subscriber, error) {
+	response, err := client.Call(ctx, control.Request{Op: control.Open, Subscriber: name, Session: session,
+		Next: start, Channel: channel})
 	if err != nil {
 		return nil, err
 	}
 	if response.Position == nil || response.Position.Session == "" {
 		return nil, fmt.Errorf("missing subscriber position")
 	}
-	return &Subscriber{client: client, cache: NewCache(4), position: *response.Position}, nil
+	return &Subscriber{client: client, cache: NewCache(4), position: *response.Position,
+		channel: response.Position.Channel}, nil
+}
+
+// OpenWithChannel is an explicit alias for OpenChannel.
+func OpenWithChannel(ctx context.Context, client control.Client, name, session string, start uint64, channel string) (*Subscriber, error) {
+	return OpenChannel(ctx, client, name, session, start, channel)
 }
 
 func (s *Subscriber) Position() producer.Position {
 	return s.position
+}
+
+// Channel reports the channel filter bound at open time; empty means the
+// subscription reads all channels.
+func (s *Subscriber) Channel() string {
+	return s.channel
 }
 
 type Delivery struct {

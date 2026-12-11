@@ -40,6 +40,19 @@ For deliberate step-by-step interaction, `call -op open -subscriber instrument -
 
 The cursor moves when the pages are borrowed. Acknowledgment is a separate cumulative position. `open -session TICKET -subscriber instrument` resumes the live ticket. Borrowing can advance over overwritten or pruned pages and reports how many were absent. Use `follow -next 1` for live polling. A zero start position follows from the current head.
 
+### Channel-filtered subscriptions
+
+`capture` and `follow` accept `-channel` to bind the subscription to one measurement channel at open time:
+
+```sh
+./shmfolio capture -socket "$sock" -subscriber temperature-only -next 1 -count 12 \
+  -channel temperature -ack
+```
+
+A filtered borrow scans the directory in sequence order and loans only pages of the bound channel (at most `-count` matching pages per loan). Pages belonging to other channels are crossed while advancing the cursor, but they are not pinned, not returned in `loan.pages`, and not counted in `loan.missing`. Only sequence numbers that disappeared from the directory (pruned or overwritten before the reader reached them) are reported missing, exactly as for a full subscription. Because unrelated slots are never pinned by the filtered reader, the writer can reuse those slots while the temperature loan is still outstanding.
+
+Open a second subscription without `-channel` (for example `capture -subscriber everything -next 1 -count 64`) to read every channel's pages in the original sequence order. The two sessions keep independent cursors, loans and acknowledgments and can run concurrently. With the raw control protocol the filter is the optional `channel` field of `open`; the response `position.channel` (and `loan.channel`) echoes the binding. Resuming a ticket with a different channel is rejected.
+
 ## Lifecycle and limits
 
 - `call -op rotate -slots 12 -slot-bytes 8192` changes the active geometry after outstanding loans drain. A successful rotation retires the prior layout and preserves the next sequence in the current writer.
