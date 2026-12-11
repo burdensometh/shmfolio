@@ -72,6 +72,7 @@ type Generation struct {
 type Position struct {
 	Session    string `json:"session,omitempty"`
 	Subscriber string `json:"subscriber"`
+	Group      string `json:"group,omitempty"`
 	Next       uint64 `json:"next"`
 	Delivered  uint64 `json:"delivered"`
 	Acked      uint64 `json:"acked"`
@@ -107,6 +108,7 @@ type Status struct {
 	Pool           pagepool.Summary  `json:"pool"`
 	NextSequence   uint64            `json:"next_sequence"`
 	Sessions       []SessionView     `json:"sessions"`
+	Groups         []GroupView       `json:"groups"`
 	Counters       observe.Counters  `json:"counters"`
 	PublishLatency observe.Latency   `json:"publish_latency"`
 	BorrowLatency  observe.Latency   `json:"borrow_latency"`

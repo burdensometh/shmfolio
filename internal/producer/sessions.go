@@ -70,7 +70,7 @@ func (s *Store) findSession(token string, now time.Time) (*session, error) {
 }
 
 func (s *Store) position(entry *session, includeToken bool) Position {
-	out := Position{Subscriber: entry.name, Next: entry.next, Delivered: entry.delivered, Acked: entry.acked,
+	out := Position{Subscriber: entry.name, Group: entry.group, Next: entry.next, Delivered: entry.delivered, Acked: entry.acked,
 		Loans: len(entry.loans), ExpiresNS: entry.touched.Add(s.cfg.SessionTTL).UnixNano(),
 		OpenedNS: entry.opened.UnixNano(), Missing: entry.missing}
 	if includeToken {
@@ -103,6 +103,9 @@ func (s *Store) Ack(token string, through uint64) (Position, error) {
 	entry, err := s.findSession(token, now)
 	if err != nil {
 		return Position{}, err
+	}
+	if entry.group != "" {
+		return s.ackGroup(entry, through, now)
 	}
 	if through == 0 || through > entry.delivered {
 		return Position{}, problem(Invalid, "acknowledgement is beyond delivered sequence %d", entry.delivered)
@@ -138,6 +141,7 @@ func (s *Store) clearSession(entry *session, now time.Time) {
 	for token, loan := range entry.loans {
 		s.returnLoan(entry, token, loan, now, "return")
 	}
+	s.detachGroupMember(entry)
 }
 
 func (s *Store) reap(now time.Time) {
@@ -171,6 +175,9 @@ func (s *Store) Borrow(token string, count int) (Loan, error) {
 	entry, err := s.findSession(token, now)
 	if err != nil {
 		return Loan{}, err
+	}
+	if entry.group != "" {
+		return s.borrowGroup(entry, count, now)
 	}
 	if len(entry.loans) >= s.cfg.MaxLoans {
 		return Loan{}, problem(Limit, "subscriber has %d outstanding loans", len(entry.loans))
@@ -239,6 +246,9 @@ func (s *Store) returnLoan(entry *session, token string, loan loanState, now tim
 		}
 	}
 	delete(entry.loans, token)
+	if loan.group != "" {
+		s.releaseGroupClaim(loan.group, token, now, kind)
+	}
 	s.counters.Returns++
 	s.events.Log(now, observe.Event{Kind: kind, Generation: s.generation.ID, Subscriber: entry.name,
 		Sequence: loan.pages[0].Sequence, Pages: len(loan.pages)})

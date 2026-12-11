@@ -36,7 +36,25 @@ func dispatch(store *producer.Store, request Request) Response {
 	case Sync:
 		response.Sync, err = reply(store.Sync())
 	case Open:
-		response.Position, err = reply(store.Open(request.Subscriber, request.Session, request.Next))
+		if request.Group != "" {
+			var pos producer.Position
+			var view producer.GroupView
+			pos, view, err = store.JoinGroup(request.Group, request.Subscriber, request.Next)
+			response.Position = &pos
+			if err == nil {
+				response.Group = &view
+			}
+		} else {
+			response.Position, err = reply(store.Open(request.Subscriber, request.Session, request.Next))
+		}
+	case GroupJoin, Group:
+		var pos producer.Position
+		var view producer.GroupView
+		pos, view, err = store.JoinGroup(request.Group, request.Subscriber, request.Next)
+		response.Position = &pos
+		if err == nil {
+			response.Group = &view
+		}
 	case Heartbeat:
 		response.Position, err = reply(store.Heartbeat(request.Session))
 	case Borrow:

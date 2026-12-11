@@ -55,6 +55,8 @@ func (a application) run(ctx context.Context, args []string) error {
 		return a.capture(ctx, args[1:])
 	case "follow":
 		return a.follow(ctx, args[1:])
+	case "group":
+		return a.groupConsume(ctx, args[1:])
 	case "page":
 		return a.page(args[1:])
 	case "inspect":
@@ -83,6 +85,7 @@ ingest     Stream measurement batches from newline-delimited JSON
 call       Perform a single control operation
 capture    Borrow, read mmap pages, and give them back
 follow     Follow live measurements from a subscriber position
+group      Run one member of a shared consumer group (competing subscribers)
 page       Read bytes for one existing leased page descriptor
 inspect    Read a physical slot range without creating a subscriber
 report     Track writer and reader progress across observation intervals

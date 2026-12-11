@@ -61,23 +61,26 @@ func (h *Histogram) Snapshot() Latency {
 }
 
 type Counters struct {
-	Writes          uint64 `json:"writes"`
-	Samples         uint64 `json:"samples"`
-	PayloadBytes    uint64 `json:"payload_bytes"`
-	Replaced        uint64 `json:"replaced"`
-	Pruned          uint64 `json:"pruned"`
-	Blocked         uint64 `json:"blocked"`
-	Opened          uint64 `json:"opened"`
-	Reconnected     uint64 `json:"reconnected"`
-	ExpiredSessions uint64 `json:"expired_sessions"`
-	Closed          uint64 `json:"closed"`
-	Loans           uint64 `json:"loans"`
-	LoanPages       uint64 `json:"loan_pages"`
-	Returns         uint64 `json:"returns"`
-	ExpiredLoans    uint64 `json:"expired_loans"`
-	EmptyReads      uint64 `json:"empty_reads"`
-	MissingPages    uint64 `json:"missing_pages"`
-	Acked           uint64 `json:"acked"`
-	Rotations       uint64 `json:"rotations"`
-	Syncs           uint64 `json:"syncs"`
+	Writes           uint64 `json:"writes"`
+	Samples          uint64 `json:"samples"`
+	PayloadBytes     uint64 `json:"payload_bytes"`
+	Replaced         uint64 `json:"replaced"`
+	Pruned           uint64 `json:"pruned"`
+	Blocked          uint64 `json:"blocked"`
+	Opened           uint64 `json:"opened"`
+	Reconnected      uint64 `json:"reconnected"`
+	ExpiredSessions  uint64 `json:"expired_sessions"`
+	Closed           uint64 `json:"closed"`
+	Loans            uint64 `json:"loans"`
+	LoanPages        uint64 `json:"loan_pages"`
+	Returns          uint64 `json:"returns"`
+	ExpiredLoans     uint64 `json:"expired_loans"`
+	EmptyReads       uint64 `json:"empty_reads"`
+	MissingPages     uint64 `json:"missing_pages"`
+	Acked            uint64 `json:"acked"`
+	Rotations        uint64 `json:"rotations"`
+	Syncs            uint64 `json:"syncs"`
+	GroupJoins       uint64 `json:"group_joins"`
+	GroupAckedPages  uint64 `json:"group_acked_pages"`
+	GroupRedelivered uint64 `json:"group_redelivered_pages"`
 }

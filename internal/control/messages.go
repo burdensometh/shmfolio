@@ -27,6 +27,8 @@ const (
 	Prune       = "prune"
 	Sync        = "sync"
 	Open        = "open"
+	GroupJoin   = "group_join"
+	Group       = "group"
 	Heartbeat   = "heartbeat"
 	Borrow      = "borrow"
 	Return      = "return"
@@ -40,6 +42,7 @@ type Request struct {
 	Protocol   int            `json:"protocol,omitempty"`
 	Op         string         `json:"op"`
 	Subscriber string         `json:"subscriber,omitempty"`
+	Group      string         `json:"group,omitempty"`
 	Session    string         `json:"session,omitempty"`
 	Token      string         `json:"token,omitempty"`
 	Next       uint64         `json:"next,omitempty"`
@@ -68,6 +71,7 @@ type Response struct {
 	Sync        *producer.SyncResult  `json:"sync,omitempty"`
 	Position    *producer.Position    `json:"position,omitempty"`
 	Loan        *producer.Loan        `json:"loan,omitempty"`
+	Group       *producer.GroupView   `json:"group,omitempty"`
 }
 
 func Decode(data []byte, destination any) error {
@@ -101,6 +105,10 @@ func (request Request) Validate() error {
 	case Open:
 		if request.Subscriber == "" {
 			return fmt.Errorf("open needs a subscriber")
+		}
+	case GroupJoin, Group:
+		if request.Group == "" {
+			return fmt.Errorf("%s needs a group name", request.Op)
 		}
 	case Return:
 		if request.Session == "" || request.Token == "" {

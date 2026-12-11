@@ -18,6 +18,7 @@ import (
 type readingOptions struct {
 	endpoint
 	subscriber string
+	group      string
 	session    string
 	start      uint64
 	slots      int
@@ -27,12 +28,27 @@ type readingOptions struct {
 
 func (o *readingOptions) add(flags *flag.FlagSet) {
 	o.endpoint.add(flags)
-	flags.StringVar(&o.subscriber, "subscriber", "local-console", "subscriber name")
+	flags.StringVar(&o.subscriber, "subscriber", "local-console", "subscriber or group member display name")
+	flags.StringVar(&o.group, "group", "", "consumer group (subscription) name; when set, join this shared group instead of a private session")
 	flags.StringVar(&o.session, "session", "", "resume an existing ticket")
 	flags.Uint64Var(&o.start, "next", 0, "start at sequence (zero follows current head)")
 	flags.IntVar(&o.slots, "count", 1, "maximum pages per loan")
 	flags.BoolVar(&o.ack, "ack", false, "acknowledge the last successfully read page")
 	flags.BoolVar(&o.detach, "detach", false, "leave subscriber registered after reading")
+}
+
+// openReader opens either a private subscriber session or a member of a
+// shared consumer group.
+func (o readingOptions) openReader(ctx context.Context) (*reader.Subscriber, error) {
+	client := o.client()
+	if o.group != "" {
+		g, err := reader.JoinGroup(ctx, client, o.group, o.subscriber, o.start)
+		if err != nil {
+			return nil, err
+		}
+		return g.Subscriber, nil
+	}
+	return reader.Open(ctx, client, o.subscriber, o.session, o.start)
 }
 
 func (o readingOptions) close(ctx context.Context, s *reader.Subscriber) error {
@@ -53,7 +69,7 @@ func (a application) capture(ctx context.Context, args []string) (result error) 
 	if err := parse(flags, args); err != nil {
 		return err
 	}
-	s, err := reader.Open(ctx, o.client(), o.subscriber, o.session, o.start)
+	s, err := o.openReader(ctx)
 	if err != nil {
 		return err
 	}
@@ -111,7 +127,7 @@ func (a application) follow(ctx context.Context, args []string) (result error) {
 		ctx, cancel = context.WithTimeout(ctx, *duration)
 		defer cancel()
 	}
-	s, err := reader.Open(ctx, o.client(), o.subscriber, o.session, o.start)
+	s, err := o.openReader(ctx)
 	if err != nil {
 		return err
 	}

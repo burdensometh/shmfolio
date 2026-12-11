@@ -17,7 +17,8 @@ func (a application) call(ctx context.Context, args []string) error {
 	e.add(flags)
 	var request control.Request
 	flags.StringVar(&request.Op, "op", "status", "control operation")
-	flags.StringVar(&request.Subscriber, "subscriber", "", "subscriber name")
+	flags.StringVar(&request.Subscriber, "subscriber", "", "subscriber or group member name")
+	flags.StringVar(&request.Group, "group", "", "consumer group name for group_join or open with group")
 	flags.StringVar(&request.Session, "session", "", "subscriber ticket")
 	flags.StringVar(&request.Token, "token", "", "loan ticket")
 	flags.Uint64Var(&request.Next, "next", 0, "starting sequence, zero follows the head")

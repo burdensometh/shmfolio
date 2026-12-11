@@ -19,7 +19,8 @@ func (s *Store) Status() (Status, error) {
 	out := Status{
 		Instance: s.instance, StartedNS: s.started.UnixNano(), NowNS: now.UnixNano(),
 		Generation: s.generation, Pool: s.directory.Summary(), NextSequence: s.next,
-		Sessions: make([]SessionView, 0, len(s.sessions)), Counters: s.counters,
+		Sessions: make([]SessionView, 0, len(s.sessions)), Groups: s.groupViewsLocked(now),
+		Counters:       s.counters,
 		PublishLatency: s.publishLatency.Snapshot(), BorrowLatency: s.borrowLatency.Snapshot(),
 		Channels: s.channels.Snapshot(), Limits: Limits{
 			LeaseTTLNS: int64(s.cfg.LeaseTTL), SessionTTLNS: int64(s.cfg.SessionTTL),

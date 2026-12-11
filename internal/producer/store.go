@@ -20,6 +20,7 @@ const MaxPublishPages = 128
 type session struct {
 	token     string
 	name      string
+	group     string
 	opened    time.Time
 	touched   time.Time
 	next      uint64
@@ -32,6 +33,7 @@ type session struct {
 type loanState struct {
 	pages []region.Descriptor
 	until time.Time
+	group string
 }
 
 type Store struct {
@@ -45,6 +47,7 @@ type Store struct {
 	instance       string
 	started        time.Time
 	sessions       map[string]*session
+	groups         map[string]*groupState
 	events         observe.Journal
 	channels       observe.Channels
 	counters       observe.Counters
@@ -88,6 +91,7 @@ func New(cfg Config) (*Store, error) {
 		cfg: cfg, root: root, mapping: mapping, generation: generation,
 		directory: pagepool.New(cfg.Layout.Slots), next: 1,
 		instance: instance, started: cfg.Now(), sessions: make(map[string]*session),
+		groups: make(map[string]*groupState),
 		events: observe.NewJournal(cfg.EventCapacity), channels: observe.NewChannels(),
 	}
 	s.events.Log(s.started, observe.Event{Kind: "start", Generation: id})
