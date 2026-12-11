@@ -234,14 +234,20 @@ func (s *Store) Return(sessionToken, loanToken string) (Position, error) {
 
 func (s *Store) returnLoan(entry *session, token string, loan loanState, now time.Time, kind string) {
 	for _, page := range loan.pages {
-		if !s.directory.Return(page.Sequence) {
+		directory := s.directoryForGeneration(page.Generation)
+		if directory == nil {
+			panic(fmt.Sprintf("loan for page %d references unknown generation %d", page.Sequence, page.Generation))
+		}
+		if !directory.Return(page.Sequence) {
 			panic(fmt.Sprintf("loan for page %d lost its pin", page.Sequence))
 		}
 	}
 	delete(entry.loans, token)
 	s.counters.Returns++
-	s.events.Log(now, observe.Event{Kind: kind, Generation: s.generation.ID, Subscriber: entry.name,
+	s.events.Log(now, observe.Event{Kind: kind, Generation: loan.pages[0].Generation, Subscriber: entry.name,
 		Sequence: loan.pages[0].Sequence, Pages: len(loan.pages)})
+	// Reclaim any retired ring whose final pin was just released.
+	s.reclaimDrained(now)
 }
 
 func (s *Store) sessionView(entry *session) SessionView {

@@ -79,5 +79,6 @@ type Counters struct {
 	MissingPages    uint64 `json:"missing_pages"`
 	Acked           uint64 `json:"acked"`
 	Rotations       uint64 `json:"rotations"`
+	ReclaimedRings  uint64 `json:"reclaimed_rings"`
 	Syncs           uint64 `json:"syncs"`
 }

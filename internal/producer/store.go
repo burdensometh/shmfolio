@@ -41,6 +41,7 @@ type Store struct {
 	mapping        *region.Mapping
 	directory      *pagepool.Directory
 	generation     Generation
+	retired        map[uint64]*ring
 	next           uint64
 	instance       string
 	started        time.Time
@@ -86,7 +87,7 @@ func New(cfg Config) (*Store, error) {
 	}
 	s := &Store{
 		cfg: cfg, root: root, mapping: mapping, generation: generation,
-		directory: pagepool.New(cfg.Layout.Slots), next: 1,
+		directory: pagepool.New(cfg.Layout.Slots), retired: make(map[uint64]*ring), next: 1,
 		instance: instance, started: cfg.Now(), sessions: make(map[string]*session),
 		events: observe.NewJournal(cfg.EventCapacity), channels: observe.NewChannels(),
 	}
@@ -125,7 +126,7 @@ func (s *Store) Close() error {
 		s.clearSession(session, s.cfg.Now())
 	}
 	clear(s.sessions)
-	return errors.Join(s.mapping.Close(), s.root.Close())
+	return errors.Join(s.mapping.Close(), s.closeRetired(), s.root.Close())
 }
 
 func (s *Store) locked() (time.Time, error) {

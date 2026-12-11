@@ -2,6 +2,7 @@ package producer
 
 import (
 	"errors"
+	"fmt"
 	"os"
 
 	"shmfolio/internal/observe"
@@ -73,6 +74,13 @@ func (s *Store) PublishMany(batches []region.Batch) (Publication, error) {
 	return out, nil
 }
 
+// Rotate opens a new generation with the requested layout and makes it the
+// active write ring immediately, without waiting for outstanding loans to
+// drain. Publications keep assigning the single continuous sequence stream
+// into the new geometry. The previous ring is either removed at once (no pins)
+// or parked as a retired generation; its loaned pages remain readable from
+// their original region until the last pin is released, at which point the
+// old region is reclaimed.
 func (s *Store) Rotate(layout region.Layout) (Generation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -83,10 +91,11 @@ func (s *Store) Rotate(layout region.Layout) (Generation, error) {
 	if err := layout.Validate(os.Getpagesize()); err != nil {
 		return Generation{}, problem(Invalid, "%s", err)
 	}
-	summary := s.directory.Summary()
-	if summary.Pins != 0 {
-		return Generation{}, problem(Pinned, "rotation waits for %d pins", summary.Pins)
-	}
+	oldGeneration := s.generation
+	oldDirectory := s.directory
+	oldMapping := s.mapping
+	oldSummary := oldDirectory.Summary()
+
 	id, err := s.root.NextGeneration()
 	if err != nil {
 		return Generation{}, err
@@ -95,18 +104,36 @@ func (s *Store) Rotate(layout region.Layout) (Generation, error) {
 	if err != nil {
 		return Generation{}, err
 	}
-	old := s.mapping
-	for _, entry := range s.directory.Entries() {
-		s.channels.Evict(entry.Page.Channel)
-	}
+
+	// Switch the write path before any old loan drains so publishers can
+	// continue at the new capacity and new readers join the current stream.
 	s.mapping = mapping
 	s.generation = generation
 	s.directory = pagepool.New(layout.Slots)
 	s.counters.Rotations++
-	s.events.Log(now, observe.Event{Kind: "rotate", Generation: id, Sequence: s.next, Pages: summary.Retained})
-	if err := old.Remove(); err != nil {
-		s.events.Log(now, observe.Event{Kind: "cleanup_failed", Generation: id - 1, Note: err.Error()})
+
+	for _, entry := range oldDirectory.Entries() {
+		s.channels.Evict(entry.Page.Channel)
 	}
+	if oldSummary.Pins == 0 {
+		if err := oldMapping.Remove(); err != nil {
+			s.events.Log(now, observe.Event{Kind: "cleanup_failed", Generation: oldGeneration.ID, Note: err.Error()})
+		} else {
+			s.counters.ReclaimedRings++
+		}
+		s.events.Log(now, observe.Event{Kind: "rotate", Generation: id, Sequence: s.next,
+			Pages: oldSummary.Retained})
+		return generation, nil
+	}
+
+	// Old pages are still borrowed: keep their region and directory alive and
+	// route later returns to this generation's pin accounting.
+	s.retired[oldGeneration.ID] = &ring{gen: oldGeneration, mapping: oldMapping, directory: oldDirectory}
+	s.events.Log(now, observe.Event{
+		Kind: "rotate", Generation: id, Sequence: s.next, Pages: oldSummary.Retained,
+		Note: fmt.Sprintf("generation %d remains available for %d pinned page(s); it is reclaimed after its last loan returns",
+			oldGeneration.ID, oldSummary.PinnedPages),
+	})
 	return generation, nil
 }
 

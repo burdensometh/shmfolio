@@ -12,7 +12,7 @@ Requests and responses are UTF-8 JSON objects separated by a newline. One connec
 | check | None | Verify current logical directory, mapped data and outstanding pins |
 | publish | batch | Visible descriptor |
 | publish_many | batches | Committed prefix and optional failure |
-| rotate | layout | New generation and layout after the old loans drain |
+| rotate | layout | New generation and layout, active immediately; old loaned rings are retained until their pins drain and then reclaimed |
 | prune | through | Descriptors removed with sequence below the supplied boundary |
 | sync | None | Active generation and synchronized frontier |
 | open | subscriber, next, optional session | New or resumed position |

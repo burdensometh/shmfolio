@@ -69,6 +69,16 @@ type Generation struct {
 	Identity region.Identity `json:"identity"`
 }
 
+// RetiredRing describes a generation replaced by Rotate whose region is kept
+// alive only because some of its pages are still on loan. It disappears from
+// status once its last pin is released and the old region is reclaimed.
+type RetiredRing struct {
+	Generation uint64           `json:"generation"`
+	Path       string           `json:"path"`
+	Layout     region.Layout    `json:"layout"`
+	Pool       pagepool.Summary `json:"pool"`
+}
+
 type Position struct {
 	Session    string `json:"session,omitempty"`
 	Subscriber string `json:"subscriber"`
@@ -104,6 +114,7 @@ type Status struct {
 	StartedNS      int64             `json:"started_ns"`
 	NowNS          int64             `json:"now_ns"`
 	Generation     Generation        `json:"generation"`
+	Retired        []RetiredRing     `json:"retired,omitempty"`
 	Pool           pagepool.Summary  `json:"pool"`
 	NextSequence   uint64            `json:"next_sequence"`
 	Sessions       []SessionView     `json:"sessions"`

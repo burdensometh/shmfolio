@@ -18,8 +18,9 @@ func (s *Store) Status() (Status, error) {
 	}
 	out := Status{
 		Instance: s.instance, StartedNS: s.started.UnixNano(), NowNS: now.UnixNano(),
-		Generation: s.generation, Pool: s.directory.Summary(), NextSequence: s.next,
-		Sessions: make([]SessionView, 0, len(s.sessions)), Counters: s.counters,
+		Generation: s.generation, Retired: s.retiredViews(), Pool: s.directory.Summary(),
+		NextSequence: s.next,
+		Sessions:     make([]SessionView, 0, len(s.sessions)), Counters: s.counters,
 		PublishLatency: s.publishLatency.Snapshot(), BorrowLatency: s.borrowLatency.Snapshot(),
 		Channels: s.channels.Snapshot(), Limits: Limits{
 			LeaseTTLNS: int64(s.cfg.LeaseTTL), SessionTTLNS: int64(s.cfg.SessionTTL),
@@ -60,9 +61,11 @@ func (s *Store) Residency() (region.Residency, error) {
 }
 
 type Consistency struct {
-	Generation uint64 `json:"generation"`
-	Checked    int    `json:"checked"`
-	Pins       int    `json:"pins"`
+	Generation         uint64 `json:"generation"`
+	Checked            int    `json:"checked"`
+	Pins               int    `json:"pins"`
+	RetiredGenerations int    `json:"retired_generations,omitempty"`
+	RetiredPages       int    `json:"retired_pages,omitempty"`
 }
 
 func (s *Store) Check() (Consistency, error) {
@@ -71,32 +74,44 @@ func (s *Store) Check() (Consistency, error) {
 	if _, err := s.locked(); err != nil {
 		return Consistency{}, err
 	}
-	if err := s.directory.Check(); err != nil {
-		return Consistency{}, err
-	}
-	out := Consistency{Generation: s.generation.ID}
 	pins := make(map[uint64]int)
-	for _, entry := range s.sessions {
-		for _, loan := range entry.loans {
+	for _, session := range s.sessions {
+		for _, loan := range session.loans {
 			for _, desc := range loan.pages {
 				pins[desc.Sequence]++
 			}
 		}
 	}
-	for _, entry := range s.directory.Entries() {
-		if entry.Pins != pins[entry.Page.Sequence] {
-			return Consistency{}, fmt.Errorf("sequence %d pin total mismatch", entry.Page.Sequence)
+	out := Consistency{Generation: s.generation.ID}
+	rings := make([]*ring, 0, len(s.retired)+1)
+	rings = append(rings, &ring{gen: s.generation, mapping: s.mapping, directory: s.directory})
+	for _, r := range s.retiredViews() {
+		rings = append(rings, s.retired[r.Generation])
+	}
+	for _, r := range rings {
+		if err := r.directory.Check(); err != nil {
+			return Consistency{}, fmt.Errorf("generation %d directory: %w", r.gen.ID, err)
 		}
-		page, err := s.mapping.Read(entry.Page.Slot, entry.Page.Sequence, false)
-		if err != nil {
-			return Consistency{}, fmt.Errorf("sequence %d: %w", entry.Page.Sequence, err)
+		entries := r.directory.Entries()
+		if r.gen.ID != s.generation.ID {
+			out.RetiredGenerations++
+			out.RetiredPages += len(entries)
 		}
-		if page.Descriptor != entry.Page {
-			return Consistency{}, fmt.Errorf("sequence %d descriptor mismatch", entry.Page.Sequence)
+		for _, entry := range entries {
+			if entry.Pins != pins[entry.Page.Sequence] {
+				return Consistency{}, fmt.Errorf("sequence %d pin total mismatch in generation %d", entry.Page.Sequence, r.gen.ID)
+			}
+			page, err := r.mapping.Read(entry.Page.Slot, entry.Page.Sequence, false)
+			if err != nil {
+				return Consistency{}, fmt.Errorf("generation %d sequence %d: %w", r.gen.ID, entry.Page.Sequence, err)
+			}
+			if page.Descriptor != entry.Page {
+				return Consistency{}, fmt.Errorf("generation %d sequence %d descriptor mismatch", r.gen.ID, entry.Page.Sequence)
+			}
+			delete(pins, entry.Page.Sequence)
+			out.Checked++
+			out.Pins += entry.Pins
 		}
-		delete(pins, entry.Page.Sequence)
-		out.Checked++
-		out.Pins += entry.Pins
 	}
 	if len(pins) != 0 {
 		return Consistency{}, fmt.Errorf("leases refer to %d absent sequences", len(pins))

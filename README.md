@@ -40,9 +40,38 @@ For deliberate step-by-step interaction, `call -op open -subscriber instrument -
 
 The cursor moves when the pages are borrowed. Acknowledgment is a separate cumulative position. `open -session TICKET -subscriber instrument` resumes the live ticket. Borrowing can advance over overwritten or pruned pages and reports how many were absent. Use `follow -next 1` for live polling. A zero start position follows from the current head.
 
+## Resizing a live ring
+
+Rotation is a generation switch, not an in-place resize, and it never waits for readers:
+
+1. Publish into the current small ring and borrow a page you keep, for example
+   `capture -next 1 -count 1 -hold 30s -reread` in the background. Its loan pins
+   the old slot, so replacement cannot touch those bytes.
+2. Resize while the loan is outstanding:
+   `call -op rotate -slots 12 -slot-bytes 8192` returns the new generation right
+   away (the old behavior of failing with `pinned: rotation waits for N pins` is
+   gone). `status` shows the new active layout and a `retired` entry for the old
+   generation with its pinned page count.
+3. Keep publishing with `emit`; every descriptor carries the new layout while the
+   sequence numbers continue from the previous head, including across several
+   rotations in the same process. A reader opened after the switch at the new
+   frontier borrows from the active ring and decodes the new pages through the
+   same mmap path.
+4. The held reader keeps decoding its old descriptor from the old `region-*.shm`
+   path, repeatedly and with the original checksum, until it returns the loan or
+   the lease expires. The server routes the pin release to the generation that
+   owns the page; once the last pin of that retired generation is gone it closes
+   the mapping and unlinks the old file (`counters.reclaimed_rings` increments
+   and a `reclaim` event is logged). Other retired generations drain
+   independently. `call -op check` verifies directories, mapped data and pins
+   across the active ring and every parked generation.
+
+`scripts/rotate_live.sh` runs this whole scenario against a built binary and
+asserts continuity, cross-generation reads and file reclamation.
+
 ## Lifecycle and limits
 
-- `call -op rotate -slots 12 -slot-bytes 8192` changes the active geometry after outstanding loans drain. A successful rotation retires the prior layout and preserves the next sequence in the current writer.
+- `call -op rotate -slots 12 -slot-bytes 8192` changes the active geometry immediately, even while older pages are still on loan. A successful rotation starts a new generation and preserves the next sequence in the current writer; repeated rotations in one process keep the publication sequence continuous. The previous ring is parked as a retired generation (`status` lists it under `retired` with its pin counts): its loaned pages keep their original path and layout and can be read repeatedly until those loans are returned or expire. When the last pin of a retired generation is released, the writer closes its mapping and removes the old `region-*.shm` file. A rotation with no outstanding pins reclaims the old region at once. The native end-to-end walkthrough is `sh scripts/rotate_live.sh ./shmfolio`.
 - `call -op prune -through 20` logically removes unpinned pages below 20. Held pages remain readable. A later prune can revisit the range once those loans have been returned.
 - `call -op sync` flushes the active file and reports the writer's synchronized frontier. A new writer opens a fresh generation. Prior backing files can be read by explicit path while present.
 - `emit -multi` uses the batch control operation, which reports the committed prefix on failure.
