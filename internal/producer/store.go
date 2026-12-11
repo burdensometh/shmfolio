@@ -51,6 +51,11 @@ type Store struct {
 	publishLatency observe.Histogram
 	borrowLatency  observe.Histogram
 	closed         bool
+
+	// faultAfter, when non-nil, is consulted between physical page writes of an
+	// atomic group. A non-nil result aborts the group after that many pages and
+	// exercises the rollback path. Test use only.
+	faultAfter func(written int) error
 }
 
 func New(cfg Config) (*Store, error) {

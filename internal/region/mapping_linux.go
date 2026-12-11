@@ -1,11 +1,13 @@
 package region
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 )
@@ -103,6 +105,55 @@ func (m *Mapping) Publish(index int, generation, sequence uint64, ns int64, b Ba
 	}
 	offset, _ := m.layout.Offset(index)
 	return Descriptor{Header: h, Slot: index, Offset: offset, Path: m.path, Layout: m.layout}, nil
+}
+
+// Snapshot copies the raw bytes of one slot so an unpublished group can be
+// rolled back after overwriting a retained page.
+func (m *Mapping) Snapshot(index int) ([]byte, error) {
+	if !m.writable {
+		return nil, fmt.Errorf("region is read-only")
+	}
+	slot, err := m.slot(index)
+	if err != nil {
+		return nil, err
+	}
+	return m.copySlot(slot), nil
+}
+
+// SlotBytes returns a copy of the raw bytes currently held in a slot. It works
+// on read-only mappings and does not interpret the publication word.
+func (m *Mapping) SlotBytes(index int) ([]byte, error) {
+	slot, err := m.slot(index)
+	if err != nil {
+		return nil, err
+	}
+	return m.copySlot(slot), nil
+}
+
+func (m *Mapping) copySlot(slot []byte) []byte {
+	out := make([]byte, len(slot))
+	copy(out, slot)
+	runtime.KeepAlive(m)
+	return out
+}
+
+// Restore rewrites a slot from a Snapshot. The body is rebuilt first and the
+// publication word is published last, matching the commit ordering in Write.
+func (m *Mapping) Restore(index int, snapshot []byte) error {
+	if !m.writable {
+		return fmt.Errorf("region is read-only")
+	}
+	slot, err := m.slot(index)
+	if err != nil {
+		return err
+	}
+	if len(snapshot) != len(slot) {
+		return fmt.Errorf("slot snapshot for %d has %d bytes, want %d", index, len(snapshot), len(slot))
+	}
+	copy(slot[8:], snapshot[8:])
+	atomic.StoreUint64(publicationWord(slot), binary.LittleEndian.Uint64(snapshot[:8]))
+	runtime.KeepAlive(m)
+	return nil
 }
 
 func (m *Mapping) Read(index int, expected uint64, samples bool) (Page, error) {

@@ -45,7 +45,7 @@ The cursor moves when the pages are borrowed. Acknowledgment is a separate cumul
 - `call -op rotate -slots 12 -slot-bytes 8192` changes the active geometry after outstanding loans drain. A successful rotation retires the prior layout and preserves the next sequence in the current writer.
 - `call -op prune -through 20` logically removes unpinned pages below 20. Held pages remain readable. A later prune can revisit the range once those loans have been returned.
 - `call -op sync` flushes the active file and reports the writer's synchronized frontier. A new writer opens a fresh generation. Prior backing files can be read by explicit path while present.
-- `emit -multi` uses the batch control operation, which reports the committed prefix on failure.
+- `emit -multi` uses the batch control operation. The group is atomic: all pages commit together as one contiguous sequence range, or nothing is published. A `pinned` rejection leaves the sequence frontier and every retained page untouched, so the same group can be resubmitted after loans return.
 - The writer has a single instance lock per root. Use short private paths because Linux Unix sockets have a bounded pathname. Permissions for files and sockets assume one Unix account owns the processes.
 - Page sizes are OS-page multiples. Limits on per-session loans, ring size, subscriber count, events and socket clients are reported or configurable. Loans and subscriber sessions have separate timeouts.
 

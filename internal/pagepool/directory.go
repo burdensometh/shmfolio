@@ -43,6 +43,68 @@ func (d *Directory) Choose() (int, error) {
 	return 0, ErrPinned
 }
 
+// Reserve plans count slot indexes without mutating any directory state, so a
+// multi-page group can decide up front whether every page has somewhere to
+// land. It simulates the group committing page by page: empty slots are used
+// first, then the oldest unpinned occupied slot is recycled; a slot recycled
+// earlier in the same group re-enters the virtual order and can be recycled
+// again. Pinned slots are always skipped, so their bytes stay stable for the
+// whole group; the group returns ErrPinned only when every occupant is pinned.
+func (d *Directory) Reserve(count int) ([]int, error) {
+	if count <= 0 {
+		return nil, fmt.Errorf("reservation must request at least one slot")
+	}
+	plan := make([]int, 0, count)
+	occupied := make([]bool, len(d.slots))
+	pins := make([]int, len(d.slots))
+	for slot, entry := range d.slots {
+		occupied[slot] = entry.Page.Sequence != 0
+		pins[slot] = entry.Pins
+	}
+	// Active virtual occupants in eviction order, oldest first. A recycled
+	// slot leaves the front of this list and re-enters at the back.
+	order := make([]int, 0, len(d.slots)+count)
+	for _, seq := range d.order {
+		order = append(order, d.bySequence[seq])
+	}
+	hand := d.hand
+	for page := 0; page < count; page++ {
+		slot := -1
+		// Match Directory.Choose: scan from the hand for an empty slot, then
+		// take the oldest unpinned occupant.
+		for i := 0; i < len(d.slots); i++ {
+			n := (hand + i) % len(d.slots)
+			if !occupied[n] {
+				slot = n
+				break
+			}
+		}
+		if slot < 0 {
+			// Match Directory.Choose: walk occupants oldest first, skipping
+			// pinned slots, and recycle the first evictable one. Only when every
+			// occupant is pinned does the group hit the hard barrier.
+			for _, n := range order {
+				if pins[n] != 0 {
+					continue
+				}
+				slot = n
+				break
+			}
+		}
+		if slot < 0 {
+			return nil, ErrPinned
+		}
+		plan = append(plan, slot)
+		occupied[slot] = true
+		if index := slices.Index(order, slot); index >= 0 {
+			order = append(order[:index], order[index+1:]...)
+		}
+		order = append(order, slot)
+		hand = (slot + 1) % len(d.slots)
+	}
+	return plan, nil
+}
+
 func (d *Directory) Install(page region.Descriptor) (region.Descriptor, error) {
 	if page.Slot < 0 || page.Slot >= len(d.slots) || page.Sequence == 0 {
 		return region.Descriptor{}, fmt.Errorf("invalid directory descriptor")
@@ -76,6 +138,15 @@ func (d *Directory) Get(seq uint64) (Entry, bool) {
 		return Entry{}, false
 	}
 	return d.slots[i], true
+}
+
+// EntryAt reports the entry currently occupying a physical slot. The entry is
+// zero-valued for an empty slot.
+func (d *Directory) EntryAt(slot int) (Entry, bool) {
+	if slot < 0 || slot >= len(d.slots) {
+		return Entry{}, false
+	}
+	return d.slots[slot], true
 }
 
 func (d *Directory) Loan(sequence uint64) (region.Descriptor, bool) {
