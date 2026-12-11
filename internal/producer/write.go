@@ -121,12 +121,19 @@ func (s *Store) Prune(before uint64) (Pruned, error) {
 		return Pruned{}, problem(Invalid, "prune frontier must be in 1..%d", s.next)
 	}
 	removed := s.directory.ForgetBefore(before)
+	released := 0
 	for _, page := range removed {
 		s.channels.Evict(page.Channel)
+		if err := s.mapping.ReleaseSlot(page.Slot); err != nil {
+			s.events.Log(now, observe.Event{Kind: "release_failed", Generation: s.generation.ID,
+				Sequence: page.Sequence, Note: err.Error()})
+			continue
+		}
+		released++
 	}
 	s.counters.Pruned += uint64(len(removed))
 	s.events.Log(now, observe.Event{Kind: "prune", Generation: s.generation.ID, Sequence: before, Pages: len(removed)})
-	return Pruned{Before: before, Removed: removed}, nil
+	return Pruned{Before: before, Removed: removed, Released: released}, nil
 }
 
 func (s *Store) Sync() (SyncResult, error) {

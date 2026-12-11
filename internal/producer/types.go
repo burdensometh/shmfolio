@@ -128,8 +128,9 @@ type Publication struct {
 }
 
 type Pruned struct {
-	Before  uint64              `json:"before"`
-	Removed []region.Descriptor `json:"removed"`
+	Before   uint64              `json:"before"`
+	Removed  []region.Descriptor `json:"removed"`
+	Released int                 `json:"released"`
 }
 
 type SyncResult struct {

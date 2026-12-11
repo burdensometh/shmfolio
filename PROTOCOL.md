@@ -13,7 +13,7 @@ Requests and responses are UTF-8 JSON objects separated by a newline. One connec
 | publish | batch | Visible descriptor |
 | publish_many | batches | Committed prefix and optional failure |
 | rotate | layout | New generation and layout after the old loans drain |
-| prune | through | Descriptors removed with sequence below the supplied boundary |
+| prune | through | Descriptors removed with sequence below the supplied boundary, plus how many emptied slots had their physical pages released |
 | sync | None | Active generation and synchronized frontier |
 | open | subscriber, next, optional session | New or resumed position |
 | heartbeat | session | Position with refreshed idle deadline |
